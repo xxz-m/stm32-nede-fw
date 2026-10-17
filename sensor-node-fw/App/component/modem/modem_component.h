@@ -221,6 +221,7 @@ typedef struct {
     char report_payload[MODEM_COMPONENT_PAYLOAD_MAX];
     bool cell_requested;
     bool location_requested;
+    char const *location_parse_reason; /* 后端的只读诊断字串，不改变坐标或连接策略。 */
     bool time_requested, time_result_available, time_success, time_seen;
     uint64_t network_time_ms;
     uint32_t network_time_received_ms;

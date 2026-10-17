@@ -6,11 +6,15 @@ updated: 2026-10-17
 ---
 # 可移植通信组件规范
 
+2026-10-17取消位置业务（#152）：用户明确不再发送位置，App停止周期LBS请求；组件组包及旧get属性读取不输出经纬度，旧Flash记录含坐标也不上传。掩码bit0仅保留信号与小区，其他类别不变。定位API/后端诊断与历史坐标槽保留兼容，正常业务不触发定位；主机workflow验证15种选择和含旧有效坐标的StoredReport均无位置字段。
+
+2026-10-17定位诊断：ML307C后端在每个失败分支填写只读 `location_parse_reason`（missing-lbs、经纬度field/format/range），核心打印有界ASCII原始LBS/错误行、累计应答字节数及具体阶段；CME/CMS/ERROR与超时也分别打印。成功清除旧诊断，不改变原坐标接受规则；失败保留已有有效坐标，不重连。仅识别LBS或错误行进入诊断，避免其他命令回显带入凭据；长行明确以省略号标记。验证 `workflow_test.ps1 -Backend ML307C` 18组、MN316 15组，覆盖七类坏应答/字段、错误码/超时、长行截断、凭据排除及旧坐标保留；L1与L5遗留见 [[08-改动日志]] #151。
+
 2026-10-17网络取时：新增可选后端time_build/time_parse钩子；ML307C按本地度云系列手册第62页执行AT+UTC，Unix整数秒转毫秒，必须等独立最终OK。RequestTime/TakeTimeResult异步接口不依赖RTC/BSP/QP；失败不会触发MQTT重连或覆盖调用方时间输出，接收后经过的本地毫秒计入结果。App的modem_clock负责首次上线/平台0C写1触发、范围检查与BSP校准；不支持此钩子的MN316/NT26拒绝请求。验证 `powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/workflow_test.ps1 -Backend ML307C`（17组）及 `-Backend MN316`（15组），覆盖分段UTC、最终OK、坏值/重复、非致命超时、RTC忙/旧时保留/首次30秒重试；L1结果与L5遗留见 [[08-改动日志]] #147。
 
 ## 加速度上报与类别选择（2026-10-17）
 
-`ModemMeasurements.acc_mg[3]` 由App复制同批测量，组包输出 `acc_x/acc_y/acc_z` 整数mg（1000mg=1g）。`Modem_Component_SetReportMask(me,mask)` 注入1～15类别：bit0信号/位置、bit1加速度、bit2倾角、bit3温度/电池；初始化默认全选，0和保留位非零拒绝并保留原选择。未选字段省略，已选但无有效电压/位置/小区值也省略。接口只影响下一条新报文，已经冻结的发布和失败重试保持原JSON；组件仍只依赖标准C和Port，不访问Store/QP。
+`ModemMeasurements.acc_mg[3]` 由App复制同批测量，组包输出 `acc_x/acc_y/acc_z` 整数mg（1000mg=1g）。`Modem_Component_SetReportMask(me,mask)` 注入1～15类别：bit0信号/小区、bit1加速度、bit2倾角、bit3温度/电池；初始化默认全选，0和保留位非零拒绝并保留原选择。未选字段省略，已选但无有效电压/小区值也省略；经纬度始终省略。接口只影响下一条新报文，已经冻结的发布和失败重试保持原JSON；组件仍只依赖标准C和Port，不访问Store/QP。
 
 验证：`powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/workflow_test.ps1 -Backend ML307C`，旧后端用 `-Backend MN316`；检查15种组合、仅加速度报文、负值/单位、非法掩码无副作用和重试期间改配置的冻结语义。实际结果见 [[08-改动日志]] #145、#146。
 
@@ -465,13 +469,13 @@ MN316 是**标准 3GPP 系**模组（`+CPIN?` / `+CGATT?` / `+CGDCONT?` / `+CGPA
 
 ### 基站定位（LBS）
 
-定位与小区信息一样，属于「从网络侧派生的补充数据」，都是**可选**的：拿不到就整条键不出现在报文里，绝不影响在线状态。上报字段为 `location_lon` / `location_lat`，单位 **1e-6 度**的定点整数（`ModemMeasurements.lon_e6` / `lat_e6`，见 [[07-接口约定#数据类型与单位]]）。
+2026-10-17用户取消位置业务：生产App不再请求定位，JSON上报和属性查询不再输出 `location_lon` / `location_lat`；小区信息保持。下面保留的是组件可选接口与内部坐标实现说明，内部单位为 **1e-6 度**定点整数（`ModemMeasurements.lon_e6` / `lat_e6`），不代表当前云端字段。
 
 - **触发**：`modem.c` 在小区补查的同一个 tick 里调 `Modem_Component_RequestCellInfo()` 与 `Modem_Component_RequestLocation()`——两者同频（`APP_CFG_MODEM_CELL_REFRESH_PERIOD_S`），平台也是一起消费的，没有必要再开一个计时器。请求只置标志位，AT 往返由组件在下一个 `Process` 周期异步发起。
 - **ML307C 实现**：`AT+LBS` → `+LBS: "<经度>","<纬度>"`，单位是**十进制度文本**（手册示例 `+LBS: "104.071319","30.690876"`），由 `ml307cLocationApply()` 用 `ModemAt_ParseE6()` 折成 1e-6 度整数，绕开 Cortex-M3 上没有硬件浮点的浮点库。经纬度各解析一次、**两个都成功才提交**，避免出现「经度已更新、纬度还是上一次的」这种不配对的组合；范围校验为经度 ±180、纬度 ±90，越界当次作废；`(0,0)` 视为无效。
 - **失败是常态，不是异常**：模组侧定位请求最长要 5 s，室内或基站稀疏时直接回 `+CME ERROR: 130`（手册自己的示例就是失败）。因此核心按**尽力而为**处理：只清请求标志，**不动连接状态、也不清掉上一次取到的有效坐标**。为此这一步的超时用的是 `MODEM_COMPONENT_CONFIG_TIMEOUT_MS`（10 s），必须压得住模组侧的 5 s——不能用查询类那档很短的超时。
 - **后端不支持时不发命令**：`ModemBackend.location_build` / `location_apply` 两个钩子同时为空即表示本后端不做定位，核心直接把请求丢掉（NT26 / MN316 当前如此），而且**不打 trace**——请求是按周期来的，每次打一条会把日志刷满。NT26 计划表里的 `AT+LBSCFG="lbs_mode",2` 只是把模组切成多基站融合定位模式，本后端没有读回坐标的步骤，等于「配了没消费」，要补齐得先确认该固件用哪条指令取经纬度。
-- **怎么判读日志**：`4g-core: location unavailable` = 这次没定位成功（正常，可忽略）；`4g-core: location parse failed` = 模组答了但格式不是预期的两个引号字段，那才是要查的。
+- **怎么判读日志**：组件单独请求定位时，`location unavailable` 为模组错误或超时，`location parse failed` 为字段/格式/范围不符合；细节见detail/rx。生产App不再请求，因此正常运行不再出现周期定位日志。
 
 ### 连接过程的诊断输出
 

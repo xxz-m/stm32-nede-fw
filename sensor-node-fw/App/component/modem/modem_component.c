@@ -789,6 +789,20 @@ static void traceRuntimeResult(ModemComponent *me, char const *tag,
     }
 }
 
+/** @brief 定位失败只打印LBS或错误行，避免把迟到的其他命令回显/凭据混入日志。 */
+static void traceLocationFailure(ModemComponent *me,char const *tag,char const *detail) {
+    char reply[MODEM_DIAG_REPLY_MAX];
+    char line[MODEM_DIAG_LINE_MAX];
+    char const *raw=strstr(me->response,"+LBS:");
+    if(!raw) { raw=strstr(me->response,"+CME ERROR:"); }
+    if(!raw) { raw=strstr(me->response,"+CMS ERROR:"); }
+    if(!raw && strncmp(me->response,"ERROR",5U)==0) { raw=me->response; }
+    describeField(raw?raw:"<no LBS/error line>",reply,sizeof(reply));
+    (void)snprintf(line,sizeof(line),"location %s detail=%s rx_bytes=%u rx=\"%s\"",
+                   tag,detail?detail:"unknown",(unsigned)me->response_len,reply);
+    MODEM_TRACE(me,line);
+}
+
 /** @brief 当前 TOPIC 步一共要下发多少条主题（用来把「第几条」写完整）。 */
 static uint8_t topicTotal(ModemComponent const *me, ModemOp op) {
     uint8_t index;
@@ -875,6 +889,7 @@ static void tracePlanStart(ModemComponent *me) {
 #define traceStepProgress(me_) ((void)0)
 #define tracePlanStart(me_) ((void)0)
 #define traceRuntimeResult(me_, tag_, reason_, op_) ((void)0)
+#define traceLocationFailure(me_, tag_, detail_) ((void)0)
 #endif
 
 /** @brief 组装并写出当前步骤的命令；写出失败时只记重试时间，不阻塞。 */
@@ -1155,8 +1170,6 @@ static void connectLoop(ModemComponent *me, uint32_t now) {
 #define MODEM_PROP_SIGNAL        "signal_quality"
 #define MODEM_PROP_CELL_TAC      "cell_tac"
 #define MODEM_PROP_CELL_ID       "cell_id"
-#define MODEM_PROP_LOC_LON       "location_lon"
-#define MODEM_PROP_LOC_LAT       "location_lat"
 
 /** @brief 组装上报报文：形状由平台定（`{"deviceId":"…","properties":{…}}`）。
  *  @return false = 报文放不下或身份不可用（**整条不发**，绝不发半条 JSON）。 */
@@ -1238,16 +1251,7 @@ static bool buildReport(ModemComponent *me) {
                      MODEM_PROP_CELL_ID, me->data.cell_id))) {
         return false;
     }
-    if ((mask & MODEM_REPORT_SIGNAL) != 0U && me->data.location_valid) {
-        if (!appendDecimal(me->payload, sizeof(me->payload), &used,
-                           MODEM_PROP_LOC_LON, me->data.lon_e6, 6U)) {
-            return false;
-        }
-        if (!appendDecimal(me->payload, sizeof(me->payload), &used,
-                           MODEM_PROP_LOC_LAT, me->data.lat_e6, 6U)) {
-            return false;
-        }
-    }
+    /* 用户取消位置上传：旧Flash记录即使含有效坐标，补传也不输出经纬度。 */
     /* 收尾两个 `}`：先关 `properties`，再关根对象 */
     if (!append(me->payload, sizeof(me->payload), &used, "}}")) {
         return false;
@@ -1293,14 +1297,6 @@ static bool formatReadField(ModemComponent *me, char const *name,
     if (strcmp(name, MODEM_PROP_CELL_ID) == 0) {
         return (me->data.cell_id[0] != '\0') &&
                formatText(out, capacity, me->data.cell_id);
-    }
-    if (strcmp(name, MODEM_PROP_LOC_LON) == 0) {
-        return me->data.location_valid &&
-               formatDecimal(out, capacity, me->data.lon_e6, 6U);
-    }
-    if (strcmp(name, MODEM_PROP_LOC_LAT) == 0) {
-        return me->data.location_valid &&
-               formatDecimal(out, capacity, me->data.lat_e6, 6U);
     }
     if (strcmp(name, "sample_interval") == 0) {
         return formatInteger(out, capacity, (int32_t)me->sample_interval_min);
@@ -1572,6 +1568,7 @@ static void startRuntime(ModemComponent *me, ModemRuntimeOp op, uint32_t now) {
             /* NOTE (超时给够)：ML307C 的 AT+LBS 在模组侧最长要 5 s 才出结果（手册明示），
              *   因此沿用配置类那档超时，不能用查询类那档很短的超时。 */
             timeout_ms = MODEM_COMPONENT_CONFIG_TIMEOUT_MS;
+            me->location_parse_reason=(char const *)0;
             break;
         case MODEM_RUNTIME_TIME:
             if(!backend->time_build || !backend->time_parse ||
@@ -1670,7 +1667,7 @@ static void finishRuntime(ModemComponent *me, ModemAtResult result) {
              *   （ML307C 为 +CME ERROR: 130），手册自己的示例就是失败。这里只清请求
              *   标志：不动连接状态，也不清掉上一次取到的有效坐标。 */
             me->location_requested = false;
-            MODEM_TRACE(me, "location unavailable");
+            traceLocationFailure(me,"unavailable",result==MODEM_AT_ERROR?"at-error":"at-timeout");
             return;
         }
         /* NOTE (诊断，2026-09-20)：运行期失败原先只打 "cloud link failed" 一行，
@@ -1721,7 +1718,7 @@ static void finishRuntime(ModemComponent *me, ModemAtResult result) {
         case MODEM_RUNTIME_LOCATION:
             /* 解析失败也只是这一次没拿到坐标，同样不影响在线状态。 */
             if (!backend->location_apply(me)) {
-                MODEM_TRACE(me, "location parse failed");
+                traceLocationFailure(me,"parse failed",me->location_parse_reason);
             }
             me->location_requested = false;
             break;

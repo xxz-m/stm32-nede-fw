@@ -580,23 +580,37 @@ static bool ml307cLocationApply(ModemComponent *me) {
     int32_t lon_e6 = 0;
     int32_t lat_e6 = 0;
 
+    me->location_parse_reason="missing-lbs";
     if (cursor == (char const *)0) {
         return false;
     }
-    if ((!ModemAt_NextQuoted(&cursor, longitude, sizeof(longitude))) ||
-        (!ModemAt_NextQuoted(&cursor, latitude, sizeof(latitude)))) {
+    me->location_parse_reason="longitude-field";
+    if (!ModemAt_NextQuoted(&cursor, longitude, sizeof(longitude))) {
+        return false;
+    }
+    me->location_parse_reason="latitude-field";
+    if (!ModemAt_NextQuoted(&cursor, latitude, sizeof(latitude))) {
         return false;
     }
     /* 取值范围检查：经度 ±180、纬度 ±90（单位 1e-6 度）。越界说明解析到的不是坐标，
      * 宁可当这次定位失败，也不要往上报一个离谱的值。 */
-    if ((!ModemAt_ParseE6(longitude, &lon_e6)) ||
-        (lon_e6 > ML307C_LON_E6_MAX) || (lon_e6 < -ML307C_LON_E6_MAX)) {
+    me->location_parse_reason="longitude-format";
+    if (!ModemAt_ParseE6(longitude, &lon_e6)) {
         return false;
     }
-    if ((!ModemAt_ParseE6(latitude, &lat_e6)) ||
-        (lat_e6 > ML307C_LAT_E6_MAX) || (lat_e6 < -ML307C_LAT_E6_MAX)) {
+    me->location_parse_reason="longitude-range";
+    if ((lon_e6 > ML307C_LON_E6_MAX) || (lon_e6 < -ML307C_LON_E6_MAX)) {
         return false;
     }
+    me->location_parse_reason="latitude-format";
+    if (!ModemAt_ParseE6(latitude, &lat_e6)) {
+        return false;
+    }
+    me->location_parse_reason="latitude-range";
+    if ((lat_e6 > ML307C_LAT_E6_MAX) || (lat_e6 < -ML307C_LAT_E6_MAX)) {
+        return false;
+    }
+    me->location_parse_reason=(char const *)0;
     me->data.lon_e6 = lon_e6;
     me->data.lat_e6 = lat_e6;
     /* (0,0) 在几内亚湾，基站定位不会给出这个点，出现即视为本次定位无效。 */

@@ -257,9 +257,17 @@ static void testUnifiedPeriod(void) {
 }
 static char report_diag[MODEM_DIAG_LINE_MAX];
 static unsigned report_diags;
+static char location_diag[MODEM_DIAG_LINE_MAX];
+static unsigned location_diags;
 /** @brief 捕获发布错误诊断，确认只保留错误文本、没有命令或测量负载。 */
 static void captureModemTrace(void *ctx, char const *text) {
     (void)ctx;
+    if(strncmp(text,"location ",9U)==0 && strstr(text,"detail=")) {
+        size_t i;
+        CHECK(strlen(text)<sizeof(location_diag));
+        for(i=0U;text[i];++i) { CHECK((unsigned char)text[i]>=32U && (unsigned char)text[i]<127U); }
+        strcpy(location_diag,text); ++location_diags;
+    }
     if (strstr(text,"runtime publish fail") != NULL) {
         CHECK(strlen(text)<sizeof(report_diag));
         strcpy(report_diag,text); ++report_diags;
@@ -282,7 +290,7 @@ static void testReportMask(void) {
         CHECK(strstr(m.payload,"\"deviceId\":\"test-device\"") && !strstr(m.payload,"{,") && !strstr(m.payload,",}"));
         CHECK((strstr(m.payload,"signal_quality")!=NULL)==((mask&1U)!=0));
         CHECK((strstr(m.payload,"cell_tac")!=NULL)==((mask&1U)!=0));
-        CHECK((strstr(m.payload,"location_lat")!=NULL)==((mask&1U)!=0));
+        CHECK(!strstr(m.payload,"location_lon") && !strstr(m.payload,"location_lat"));
         CHECK((strstr(m.payload,"\"acc_x\":-1000")!=NULL)==((mask&2U)!=0));
         CHECK((strstr(m.payload,"\"acc_y\":0")!=NULL)==((mask&2U)!=0));
         CHECK((strstr(m.payload,"\"acc_z\":1000")!=NULL)==((mask&2U)!=0));
@@ -589,6 +597,8 @@ static void testHistoryWorkflow(void) {
     CHECK(Modem_Component_SetReportMask(&m,15U) && Modem_Component_RequestStoredReport(&m));
     Modem_Component_Process(&m); CHECK(m.runtime_op==MODEM_RUNTIME_REPORT && strlen(last_command)<APP_CFG_MODEM_TX_RING_SIZE);
     CHECK(strstr(m.report_payload,"18446744073709551615"));
+    CHECK(!strstr(m.report_payload,"location_lon") && !strstr(m.report_payload,"location_lat"));
+    CHECK(strstr(m.report_payload,"cell_tac") && strstr(m.report_payload,"cell_id"));
     puts("PASS full-field maximum-size timestamp/recordId JSON fits backend command and UART queue");
 }
 /** @brief 真实AT引擎/后端取时，拒绝假成功且不破坏MQTT会话。 */
@@ -650,11 +660,50 @@ static void testNetworkTime(void) {
     puts("PASS unsupported backend rejects UTC request without sending or changing runtime state");
 #endif
 }
+#if MODEM_COMPONENT_BACKEND == MODEM_BACKEND_ML307C
+/** @brief 从真实UART字节到日志验证定位失败分类、原始行及旧坐标保留。 */
+static void testLocationDiagnostics(void) {
+    ModemComponent m; unsigned i;
+    struct { char const *reply; char const *detail; } const bad[]={
+        {"+LBS:\r\n","longitude-field"},
+        {"+LBS: \"\",\"31.943966\"\r\n","longitude-field"},
+        {"+LBS: \"119.948620\"\r\n","latitude-field"},
+        {"+LBS: \"bad\",\"31.943966\"\r\n","longitude-format"},
+        {"+LBS: \"119.948620\",\"bad\"\r\n","latitude-format"},
+        {"+LBS: \"181\",\"31.943966\"\r\n","longitude-range"},
+        {"+LBS: \"119.948620\",\"91\"\r\n","latitude-range"}
+    };
+    for(i=0U;i<sizeof(bad)/sizeof(bad[0]);++i) {
+        readyMl307c(&m); m.data.lon_e6=111000000; m.data.lat_e6=22000000; m.data.location_valid=true; location_diags=0U;
+        Modem_Component_RequestLocation(&m); Modem_Component_Process(&m); CHECK(strcmp(last_command,"AT+LBS\r\n")==0);
+        feed(bad[i].reply); Modem_Component_Process(&m);
+        CHECK(location_diags==1U && strstr(location_diag,bad[i].detail) && strstr(location_diag,"rx_bytes=") && strstr(location_diag,"+LBS:"));
+        CHECK(m.data.lon_e6==111000000 && m.data.lat_e6==22000000 && m.data.location_valid && Modem_Component_IsReady(&m));
+    }
+    readyMl307c(&m); location_diags=0U;
+    Modem_Component_RequestLocation(&m); Modem_Component_Process(&m); feed("+CME ERROR: 130\r\n"); Modem_Component_Process(&m);
+    CHECK(location_diags==1U && strstr(location_diag,"at-error") && strstr(location_diag,"+CME ERROR: 130") && Modem_Component_IsReady(&m));
+    Modem_Component_RequestLocation(&m); Modem_Component_Process(&m); clock_ms+=MODEM_COMPONENT_CONFIG_TIMEOUT_MS; Modem_Component_Process(&m);
+    CHECK(strstr(location_diag,"at-timeout") && strstr(location_diag,"rx_bytes=0") && Modem_Component_IsReady(&m));
+    Modem_Component_RequestLocation(&m); Modem_Component_Process(&m);
+    strcpy(m.response,"AT+MQTTCFG=private-user,private-password\nOK\n"); m.response_len=(uint16_t)strlen(m.response);
+    finishRuntime(&m,MODEM_AT_DONE);
+    CHECK(strstr(location_diag,"missing-lbs") && !strstr(location_diag,"private-user") && !strstr(location_diag,"private-password"));
+    { char raw[160]; memset(raw,'A',sizeof(raw)); strcpy(raw,"+LBS: \""); memset(raw+7,'A',100U); strcpy(raw+107,"\",\"31\"\r\n");
+      Modem_Component_RequestLocation(&m); Modem_Component_Process(&m); feed(raw); while(input_size) { Modem_Component_Process(&m); }
+      CHECK(strstr(location_diag,"longitude-field") && strstr(location_diag,"...") && strlen(location_diag)<MODEM_DIAG_LINE_MAX); }
+    location_diags=0U; Modem_Component_RequestLocation(&m); Modem_Component_Process(&m);
+    feed("+LBS: \"119.948620\",\"31.943966\"\r\n"); Modem_Component_Process(&m);
+    CHECK(location_diags==0U && m.data.location_valid && m.data.lon_e6==119948620 && m.data.lat_e6==31943966 && !m.location_parse_reason);
+    puts("PASS detailed LBS diagnostics: seven parse cases, CME/timeout, bounded raw line, credential exclusion and old-coordinate retention");
+}
+#endif
 int main(void) {
     testCycle(); testBle(); testUnifiedPeriod(); testReportMask(); testModem(); testSessionCheck(); testSubscribeSet(); testHistoryWorkflow();
     testNetworkTime();
 #if (MODEM_COMPONENT_BACKEND == MODEM_BACKEND_ML307C)
-    puts("workflow tests: 17 groups passed (ML307C)");
+    testLocationDiagnostics();
+    puts("workflow tests: 18 groups passed (ML307C)");
 #else
     puts("workflow tests: 15 groups passed (MN316)");
 #endif

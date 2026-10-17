@@ -422,10 +422,7 @@ static QState active(Modem * const me, QEvt const * const e) {
             if (++me->cellTicks >= MODEM_CELL_TICKS) {
                 me->cellTicks = 0U;
                 Modem_Component_RequestCellInfo(&me->component);
-                /* 定位与小区信息同频补查：两者都是「从网络侧派生的补充数据」，
-                 * 平台也是一起消费的，再开一个计时器没有收益。后端不支持的
-                 * （NT26 / MN316）会被组件静默丢掉，不影响这里。 */
-                Modem_Component_RequestLocation(&me->component);
+                /* 用户取消位置业务：只刷新小区信息，不再请求LBS定位。 */
             }
             return Q_HANDLED();
         }

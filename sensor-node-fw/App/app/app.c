@@ -7,6 +7,7 @@
 * 启动才把事件队列与优先级交给 QP 内核。
 *===========================================================================*/
 #include "app.h"
+#include "history.h"
 #include "app_config.h"
 #include "app_signals.h"
 #include "node.h"
@@ -32,6 +33,9 @@ void App_start(void) {
     * 或关闭通信功能时，Node快照也有可用的池。
     * 容量16同时服务测量和CSQ事件；结果按值交接，禁止跨AO共享可变快照。 */
     typedef union {
+        HistoryAppendEvt history_append;
+        HistoryHeadEvt history_head;
+        HistoryAckEvt history_ack;
         NodeMeasurementEvt node;
 #if (APP_CFG_BLE_ENABLE != 0)
         BleMeasurementEvt ble;

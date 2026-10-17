@@ -201,6 +201,9 @@ typedef struct {
     *   会把好会话反复判死、陷入「重建 → 判死 → 再重建」。
     * @note 留空（NULL）表示该后端不做复核，核心会直接清掉复核请求、不发查询。 */
     int32_t (*mqtt_state)(char const *response);
+    /** 可选UTC查询；返回Unix毫秒。只解析数据，不访问RTC/HAL。 */
+    bool (*time_build)(ModemComponent *me, char *expected, size_t expected_size);
+    bool (*time_parse)(char const *response, uint64_t *utc_ms);
 } ModemBackend;
 
 /** @brief 取当前编译进固件的后端实现表（由 modem_component.c 按宏选择）。 */

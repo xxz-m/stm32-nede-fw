@@ -23,7 +23,10 @@ static uint16_t y_raw[4];
 static uint16_t summary;
 static bool arm_on_first_data, arm_done;
 static unsigned armed_count;
+static uint8_t hardware_mode = APP_CFG_SCL3300_MODE;
+static unsigned mode_writes;
 uint32_t BSP_uptimeMs(void) { return clock_ms; }
+bool BSP_rtcNowMs(uint64_t *out) { *out=APP_CFG_TIME_MIN_MS+clock_ms; return true; }
 void BSP_spiProcess(void) { }
 bool BSP_spiIsBusy(void) { return spi_pending; }
 /* SCL3300 追踪输出在主机侧丢弃：本测试验证状态机与换算，不验证串口打印。
@@ -63,6 +66,10 @@ bsp_status_t BSP_spiTransferStart(BspSpiDevice device, uint8_t const *tx, uint8_
     rx[1]=(uint8_t)(data>>8U); rx[2]=(uint8_t)data; rx[3]=responseCrc(rx);
     /* ② 再让本帧命令改变器件状态。 */
     if(address==SCL_ADDR_CMD) { summary=(uint16_t)(SCL_STATUS_PWR|SCL_STATUS_MODE_CHANGE); }
+    if(address==SCL_ADDR_CMD && (tx[0]&0x80U)!=0U && tx[1]==0U && tx[2]<=3U) {
+        /* 独立按线上格式解码：bit31写标志、D低字节0～3对应Mode1～4，CRC不属于D。 */
+        hardware_mode=(uint8_t)(tx[2]+1U); ++mode_writes;
+    }
     if(address==SCL_ADDR_STATUS) { summary=0U; }   /* 读一次即复位，返回的旧值已在上一步给出 */
     if(arm_on_first_data && !arm_done && (address==SCL_ADDR_ANG_X)) {
         summary=(uint16_t)(SCL_STATUS_PWR|SCL_STATUS_MODE_CHANGE); ++armed_count; arm_done=true;
@@ -103,12 +110,14 @@ static void testConversion(void) {
 static SensorCycleResult runBatch(uint16_t const values[4]) {
     SensorCycle cycle; SensorCycleResult out; unsigned i;
     CHECK(!spi_pending); sample_index=UINT32_MAX; memcpy(y_raw,values,sizeof(y_raw));
-    App_SensorCycle_Init(&cycle); App_SensorCycle_Request(&cycle,SENSOR_TARGET_CLOUD);
+    App_SensorCycle_Init(&cycle); CHECK(App_SensorCycle_SetMode(&cycle,DRV_Sensor_Mode()));
+    App_SensorCycle_Request(&cycle,SENSOR_TARGET_CLOUD);
     for(i=0;i<500U;++i) {
         clock_ms+=20; App_SensorCycle_Process(&cycle);
         if(App_SensorCycle_Take(&cycle,&out)) {
             CHECK(out.valid && out.battery_valid && out.sensor.angle_cdeg[0]==2184);
-            CHECK(out.sensor.angle_cdeg[2]==9000 && out.sensor.acc_mg[0]==1000 && out.sensor.temp_cC==2509);
+            CHECK(out.sensor.angle_cdeg[2]==9000 && out.sensor.temp_cC==2509);
+            CHECK(out.sensor.acc_mg[0] == (hardware_mode==1U?2000:hardware_mode==2U?4000:1000));
             CHECK(!spi_pending); return out;
         }
     }
@@ -141,7 +150,38 @@ static void testBenignStatusRetry(void) {
     arm_on_first_data=false;
     puts("PASS latched benign status (RS=11) is read-cleared and the point retried, batch kept");
 }
+/** @brief 验证真实模式指令/灵敏度，忙态不覆盖SPI，批内改配置延后到下一批。 */
+static void testDynamicMode(void) {
+    uint16_t const positive[4]={6,6,6,6};
+    SensorCycle c; SensorCycleResult out; unsigned mode,i, before;
+    CHECK(DRV_Sensor_SetMode(0U)==DRV_ERR_PARAM && DRV_Sensor_SetMode(5U)==DRV_ERR_PARAM);
+    for(mode=1;mode<=4;++mode) {
+        CHECK(DRV_Sensor_SetMode((uint8_t)mode)==DRV_OK);
+        before=mode_writes;
+        for(i=0;i<500U && !DRV_Sensor_IsReady();++i) { clock_ms+=20U; BSP_spiProcess(); DRV_Sensor_Process(); }
+        CHECK(DRV_Sensor_IsReady() && hardware_mode==mode && mode_writes==before+1U);
+        out=runBatch(positive); CHECK(out.valid);
+        before=mode_writes; CHECK(DRV_Sensor_SetMode((uint8_t)mode)==DRV_OK);
+        clock_ms+=20U; DRV_Sensor_Process(); CHECK(mode_writes==before);
+    }
+    CHECK(DRV_Sensor_SetMode(3U)==DRV_OK);
+    for(i=0;i<500U && !DRV_Sensor_IsReady();++i) { clock_ms+=20U; DRV_Sensor_Process(); }
+    App_SensorCycle_Init(&c); App_SensorCycle_Request(&c,SENSOR_TARGET_CLOUD);
+    clock_ms+=20U; App_SensorCycle_Process(&c); CHECK(c.active);
+    CHECK(App_SensorCycle_SetMode(&c,2U)); CHECK(!App_SensorCycle_SetMode(&c,0U));
+    clock_ms+=20U; App_SensorCycle_Process(&c); CHECK(spi_pending && l_scl.frame_pending);
+    CHECK(DRV_Sensor_SetMode(1U)==DRV_ERR_BUSY && DRV_Sensor_Mode()==3U);
+    CHECK(spi_pending && l_scl.frame_pending);
+    for(i=0;i<500U && !c.done;++i) { clock_ms+=20U; App_SensorCycle_Process(&c); CHECK(DRV_Sensor_Mode()==3U); }
+    CHECK(App_SensorCycle_Take(&c,&out) && out.valid && out.sensor.acc_mg[0]==1000);
+    App_SensorCycle_Request(&c,SENSOR_TARGET_CLOUD);
+    for(i=0;i<500U && !c.done;++i) { clock_ms+=20U; App_SensorCycle_Process(&c); }
+    CHECK(App_SensorCycle_Take(&c,&out) && out.valid && out.sensor.acc_mg[0]==4000);
+    CHECK(hardware_mode==2U && DRV_Sensor_Mode()==2U && !spi_pending);
+    puts("PASS four runtime modes, actual SPI commands/scales, busy rejection and whole-batch mode boundary");
+}
 int main(void) {
     testConversion(); testBatches(); testBenignStatusRetry();
-    puts("scl3300 tests: 3 groups passed"); return 0;
+    testDynamicMode();
+    puts("scl3300 tests: 4 groups passed"); return 0;
 }

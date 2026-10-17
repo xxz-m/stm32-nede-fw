@@ -5,6 +5,7 @@
  * NOTE (失败)：保存失败保留 dirty 并停止无限重试；下一次编辑可重新尝试。
  *===========================================================================*/
 #include "store_internal.h"
+#include "history.h"
 #include "app_prio.h"
 #include "app_signals.h"
 #include "bsp.h"
@@ -73,6 +74,7 @@ static void saveFinished(Store *me) {
 /** @brief 推进日志或 I2C 诊断；所有存储作业只由本 AO 持有。 */
 static void process(Store *me) {
     if (me->phase == STORE_DISABLED) { return; }
+    if (App_History_Busy()) { App_History_Process(); return; }
     if (me->phase == STORE_LOADING || me->phase == STORE_SAVING) {
         SVC_ConfigJournal_Process(&me->journal);
         if (SVC_ConfigJournal_State(&me->journal) == SVC_STORAGE_BUSY) { return; }
@@ -80,6 +82,7 @@ static void process(Store *me) {
         return;
     }
     if (me->param.dirty && !me->blocked && me->present) { beginSave(me); return; }
+    if(me->present) { App_History_Process(); }
     App_Store_ScanProcess(); /* 保留 AT+I2C? 诊断，独立于 Flash 参数介质。 */
 }
 /** @brief 单状态 AO，周期推进 DMA 结果和芯片 BUSY，禁止原地等待。 */
@@ -87,6 +90,8 @@ static QState active(Store * const me, QEvt const * const e) {
     switch (e->sig) {
         case Q_ENTRY_SIG: QTimeEvt_armX(&me->tick, STORE_TICKS, STORE_TICKS); return Q_HANDLED();
         case STORE_TICK_SIG: case STORE_BUS_SIG: case STORE_CMD_SIG: process(me); return Q_HANDLED();
+        case SYS_HISTORY_APPEND_SIG: case SYS_HISTORY_ACK_SIG: case SYS_HISTORY_HEAD_REQUEST_SIG:
+            App_History_Dispatch(e); return Q_HANDLED();
         default: return Q_SUPER(&QHsm_top);
     }
 }
@@ -96,6 +101,7 @@ static QState initial(Store * const me, void const * const par) { (void)me; (voi
 void Store_ctor(void) {
     Store *me = &STORE_instance;
     memset(me, 0, sizeof(*me));
+    App_History_Init();
     QActive_ctor(&me->super, Q_STATE_CAST(&initial));
     QTimeEvt_ctorX(&me->tick, &me->super, STORE_TICK_SIG, 0U);
     SVC_Param_SetDefaults(&me->param); SVC_ConfigJournal_Init(&me->journal);

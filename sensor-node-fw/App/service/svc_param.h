@@ -69,6 +69,8 @@ typedef enum {
     SVC_PARAM_BLE_MODEL,    /*!< 型号代号                          */
     SVC_PARAM_BLE_BATCH,    /*!< 批次代号                          */
     SVC_PARAM_TRANSINTVL,   /*!< 周期上报间隔，分钟（1~20，业务参数）*/
+    SVC_PARAM_MEASUREMENT_MODE, /*!< 测量模式，十进制 1～4；追加以兼容旧记录 */
+    SVC_PARAM_REPORT_MASK,  /*!< 上传类别掩码，十进制 1～15 */
     SVC_PARAM_COUNT         /*!< 项数（不是合法 id）               */
 } SvcParamId;
 
@@ -86,9 +88,11 @@ typedef enum {
 *   不引入新的字段类型；数值范围由命令层（`command_dispatch.c`）与使用方
 *   （`modem.c` 读回来时再夹一次）各自校验。 */
 #define SVC_PARAM_TRANSINTVL_CAP    (4U)
+#define SVC_PARAM_MEASUREMENT_MODE_CAP (2U)
+#define SVC_PARAM_REPORT_MASK_CAP      (3U)
 
 /*! RAM 影子里每个字段的定长容量。取「最大字段容量」，实现最简单（不做偏移运算），
-* 代价是 7×40 = 280 B 的 RAM —— 对 48 KB 的 F103RC 可以接受。 */
+* 代价是 10×40 = 400 B 的 RAM —— 对 48 KB 的 F103RC 可以接受。 */
 #define SVC_PARAM_VALUE_MAX         (SVC_PARAM_BLE_UUID_CAP)
 
 /* 记录格式常量 -------------------------------------------------------------*/
@@ -102,7 +106,7 @@ typedef enum {
 #define SVC_PARAM_FLAG_USER_WRITTEN (0x01U)
 
 /*! 记录最大长度：头 + 各字段(1 B id + 1 B len + 值) + CRC。
-* 当前字段容量下为 **182 B**，必须小于 app_config.h 里两个槽的间距（256 B），
+* 当前字段容量下为 **189 B**，必须小于 app_config.h 里两个槽的间距（256 B），
 * 否则第二条记录会压到第一条上。 */
 #define SVC_PARAM_RECORD_MAX                                                 \
     (SVC_PARAM_HDR_SIZE + SVC_PARAM_CRC_SIZE +                               \
@@ -110,7 +114,9 @@ typedef enum {
      (2U + SVC_PARAM_BLE_PIN_CAP - 1U) + (2U + SVC_PARAM_BLE_UUID_CAP - 1U) +\
      (2U + SVC_PARAM_BLE_DEVNAME_CAP - 1U) +                                 \
      (2U + SVC_PARAM_BLE_MODEL_CAP - 1U) + (2U + SVC_PARAM_BLE_BATCH_CAP - 1U) + \
-     (2U + SVC_PARAM_TRANSINTVL_CAP - 1U))
+     (2U + SVC_PARAM_TRANSINTVL_CAP - 1U) + \
+     (2U + SVC_PARAM_MEASUREMENT_MODE_CAP - 1U) + \
+     (2U + SVC_PARAM_REPORT_MASK_CAP - 1U))
 
 /*! 参数集合的 RAM 影子。由 App 层持有（本模块不定义全局变量）。 */
 typedef struct {

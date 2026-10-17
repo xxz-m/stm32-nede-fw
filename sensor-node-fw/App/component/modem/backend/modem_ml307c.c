@@ -641,6 +641,34 @@ static int32_t ml307cMqttState(char const *response) {
     return (state == 1) ? 5 : ((state == 0) ? 2 : -1);
 }
 
+/** @brief 度云手册第62页：AT+UTC返回带引号Unix秒，须收到最终OK才完成。 */
+static bool ml307cTimeBuild(ModemComponent *me,char *expected,size_t capacity) {
+    if(capacity<3U) { return false; }
+    (void)strcpy(me->command,"AT+UTC"); (void)strcpy(expected,"OK"); return true;
+}
+/** @brief 严格解析完整UTC行，拒绝负号、小数、毫秒误传、溢出及重复结果。 */
+static bool ml307cTimeParse(char const *response,uint64_t *utc_ms) {
+    char const *line=response; bool found=false; uint64_t result=0U;
+    while(line && *line) {
+        if(strncmp(line,"+UTC:",5U)==0) {
+            char const *p=line+5U; uint64_t seconds=0U; unsigned digits=0U;
+            if(found) { return false; }
+            while(*p==' ' || *p=='\t') { ++p; }
+            if(*p++!='"') { return false; }
+            while(*p>='0' && *p<='9') {
+                if(++digits>10U) { return false; }
+                seconds=seconds*10U+(unsigned)(*p++-'0');
+            }
+            if(!digits || *p++!='"' || seconds>UINT32_MAX) { return false; }
+            while(*p==' ' || *p=='\t' || *p=='\r') { ++p; }
+            if(*p!='\n' && *p!='\0') { return false; }
+            result=seconds*1000U; found=true;
+        }
+        line=strchr(line,'\n'); if(line) { ++line; }
+    }
+    if(found) { *utc_ms=result; } return found;
+}
+
 /** ML307C 后端实现表。 */
 ModemBackend const Modem_Ml307c_Backend = {
     "ML307C",
@@ -658,7 +686,9 @@ ModemBackend const Modem_Ml307c_Backend = {
     ml307cLocationBuild,
     ml307cLocationApply,
     ml307cSessionNotice,
-    ml307cMqttState
+    ml307cMqttState,
+    ml307cTimeBuild,
+    ml307cTimeParse
 };
 
 #endif /* MODEM_COMPONENT_BACKEND == MODEM_BACKEND_ML307C */

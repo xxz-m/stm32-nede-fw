@@ -167,3 +167,9 @@ PB15 按键已登记为 `GPIO_Input`、`GPIO_NOPULL`（外部硬件上拉）。�
 CubeMX 再生成时可能生成 ADC 初始化文件；保留生成流程，运行期仍由 BSP 在启动后登记并管理电池 ADC，禁止同时从其他 AO 发起 ADC1 事务。跑 `apply_qp_to_keil.ps1` 自动同步新增 Driver/BSP 文件及中文 BOM，检查 XML/缺失引用，再做 L1 编译和 L5 测量。
 
 恢复脚本写回前统一 `.uvprojx` 为 CRLF；即使原工程已有混合换行也会修正。验证时重复执行两遍，第二遍应显示「无需修改」，再检查 XML 与引用缺失数。
+
+## RTC与历史队列再生成（2026-10-17）
+
+`.ioc` 登记PC14/PC15、LSEState=RCC_LSE_ON、RTCClockSelection=RCC_RTCCLKSOURCE_LSE及RTCFreq_Value=32768。RTC计数器由 `App/bsp/bsp_rtc.c` 独占，BSP_init启动非阻塞LSE/RSF/RTOFF同步；不添加会在每次启动重置日期的CubeMX RTC默认SetTime/SetDate。再生成时保持RTC时间设置归BSP管理，核对SystemClock_Config未重置后备域；SysTick/TIM1与IRQ配置不变。芯片计数器/分频读取与写入顺序参考 [ST RM0008 §18](https://www.st.com/resource/en/reference_manual/rm0008-stm32f101xx-stm32f102xx-stm32f103xx-advanced-arm-based-32-bit-mcus-stmicroelectronics.pdf)。
+
+`App/app/history.*` 由现有AO_Store处理事件并串行化参数/历史IO，无新增AO；`svc_history*` 全部位于App/service。`modem_clock.*` 负责首次上线或平台0C写1后查询ML307C UTC并校准RTC，04～07保留兼容接口。新增源文件后运行 `powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/apply_qp_to_keil.ps1` 自动收集引用并补BOM，再做Keil全量编译。`history_test.ps1` 检查切电恢复和RTC模型，`workflow_test.ps1 -Backend ML307C` 检查取时流程；上板还需验证晶振起振、0C触发、软复位保持及无VBAT后备时冷启动自动重校，详见 [[docs_sensor/13-寄存器表与读写命令]] §5。

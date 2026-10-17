@@ -59,6 +59,7 @@ typedef enum {
 * @note 本函数不认识任何活动对象；AO 的装配在 App 层的 App_start()。
 */
 void BSP_init(void);
+#include "bsp_rtc.h"
 
 /* 时间基准 -----------------------------------------------------------------*/
 

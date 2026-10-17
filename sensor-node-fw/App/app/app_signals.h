@@ -43,6 +43,11 @@ enum AppSignals {
     SYS_REPORT_REQUEST_SIG,                 /* 所有业务触发 -> Modem：统一采集上报。 */
     SYS_BLE_SIGNAL_SIG,                     /* Modem -> BLE：信号强度快照。 */
     SYS_NODE_MEASUREMENT_SIG,               /* Sensor -> Node：寄存器测量快照。 */
+    SYS_HISTORY_APPEND_SIG,                 /* Modem -> Store：按值持久化采样。 */
+    SYS_HISTORY_ACK_SIG,                    /* Modem -> Store：模组发送成功，完成当前队首。 */
+    SYS_HISTORY_HEAD_REQUEST_SIG,           /* Modem -> Store：请求队首事件。 */
+    SYS_HISTORY_HEAD_SIG,                   /* Store -> Modem：不可变队首快照。 */
+    SYS_MODEM_TIME_SYNC_SIG,                 /* 云端寄存器 -> Modem：查询模组UTC并校准RTC。 */
     GLOBAL_SIG_END = GLOBAL_SIG_BASE + 32,
 
     /* ---------- AO_Node 段 32..63 ---------- */

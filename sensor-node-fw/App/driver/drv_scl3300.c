@@ -189,6 +189,7 @@ typedef struct {
     SclInitState init;
     SclJobState  job;
     drv_status_t last_error;
+    uint8_t mode;            /* 本轮初始化和整份采样统一使用的模式 */
 
     bool     frame_pending;   /* true = 已发起一笔事务，等 BSP 完成 */
     uint8_t  point;           /* 当前采样点索引；SCL_POINT_NONE = 无 */
@@ -423,7 +424,7 @@ static int32_t SCL_RawToAngleCdeg(uint16_t raw) {
 /** @brief 加速度换算：按当前测量模式选灵敏度，输出 mg（1 g = 1000 mg）。 */
 static int32_t SCL_RawToAccMg(int16_t raw) {
     int32_t lsb_per_g;
-    switch (APP_CFG_SCL3300_MODE) {
+    switch (l_scl.mode) {
         case 1U:  lsb_per_g = 6000;  break;  /* 手册表 2：Mode 1 = 6000 LSB/g  */
         case 2U:  lsb_per_g = 3000;  break;  /* Mode 2 = 3000 LSB/g            */
         default:  lsb_per_g = 12000; break;  /* Mode 3/4 = 12000 LSB/g         */
@@ -596,7 +597,7 @@ static void SCL_InitStep(void) {
 
         case SCL_INIT_SET_MODE: {
             SclCmd const *cmd;
-            switch (APP_CFG_SCL3300_MODE) {
+            switch (l_scl.mode) {
                 case 1U:  cmd = &kMode1; break;
                 case 2U:  cmd = &kMode2; break;
                 case 4U:  cmd = &kMode4; break;
@@ -629,8 +630,8 @@ static void SCL_InitStep(void) {
         case SCL_INIT_DISCARD: {
             /* 此状态只检查模式稳定期限；reset_ms 在 ANG_CTRL 事务收回后更新，
              * 因此此处计时起点与软件复位后的 3 ms 等待不同。 */
-            uint32_t wait = (APP_CFG_SCL3300_MODE == 1U) ? 25U :
-                            (APP_CFG_SCL3300_MODE == 2U) ? 15U : 100U;
+            uint32_t wait = (l_scl.mode == 1U) ? 25U :
+                            (l_scl.mode == 2U) ? 15U : 100U;
             if ((uint32_t)(BSP_uptimeMs() - l_scl.reset_ms) >= wait) {
                 l_scl.status_reads = 0U;   /* 读清计数从进入 STATUS 阶段起算 */
                 l_scl.init = SCL_INIT_STATUS;
@@ -746,6 +747,7 @@ drv_status_t DRV_Sensor_Init(void) {
     (void)memset(&l_scl, 0, sizeof(l_scl));
     l_scl.init = SCL_INIT_RESET;
     l_scl.job = SCL_JOB_NONE;
+    l_scl.mode = APP_CFG_SCL3300_MODE;
     l_scl.last_error = DRV_OK;
     l_scl.frame_pending = false;
     l_scl.point = SCL_POINT_NONE;
@@ -758,6 +760,23 @@ drv_status_t DRV_Sensor_Init(void) {
 bool DRV_Sensor_IsReady(void) {
     return l_scl.init == SCL_READY;
 }
+
+drv_status_t DRV_Sensor_SetMode(uint8_t mode) {
+    if (mode < 1U || mode > 4U) { return DRV_ERR_PARAM; }
+    if (mode == l_scl.mode) { return DRV_OK; }
+    if (l_scl.init != SCL_READY || l_scl.job != SCL_JOB_NONE || l_scl.frame_pending) {
+        return DRV_ERR_BUSY;
+    }
+    /* NOTE (模式边界)：复用复位、模式写入、等待、STATUS清除和自检流程。
+     * 不直接重置整个上下文，避免覆盖 DMA 正在访问的缓冲或丢弃结果。 */
+    l_scl.mode = mode;
+    l_scl.init = SCL_INIT_RESET;
+    l_scl.status = SCL_STATUS_INVALID;
+    l_scl.status_valid = false;
+    l_scl.last_error = DRV_OK;
+    return DRV_OK;
+}
+uint8_t DRV_Sensor_Mode(void) { return l_scl.mode; }
 
 /** @brief 推进恢复、初始化或采样其中一小步；调用方须先推进 BSP_spiProcess。 */
 void DRV_Sensor_Process(void) {

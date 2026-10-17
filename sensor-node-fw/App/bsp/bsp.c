@@ -136,6 +136,7 @@ static char const *bspResetCauseStr(void) {
 }
 
 void BSP_init(void) {
+    BSP_rtcInit();
     BSP_printLine("");
     /* 启动横幅（ASCII only，见 AGENTS 第 5.2 节）：版本 / 目标 / 内核 / 复位原因 / 通道。
     * NOTE (设计)：AO 列表与 "boot ok" 由 App 层打印（BSP 不认识 App，依赖单向向下）。 */

@@ -1034,7 +1034,8 @@ ModemBackend const Modem_Mn316_Backend = {
     (bool (*)(ModemComponent *, char *, size_t))0,   /* 未实现基站定位 */
     (bool (*)(ModemComponent *))0,
     mn316SessionNotice,                              /* 会话健康通知（2026-10-14） */
-    mn316MqttState                                   /* 在线期会话复核用（2026-10-14） */
+    mn316MqttState,                                  /* 在线期会话复核用（2026-10-14） */
+    0, 0                                            /* 未登记本后端UTC查询。 */
 };
 
 #endif /* MODEM_COMPONENT_BACKEND == MODEM_BACKEND_MN316 */

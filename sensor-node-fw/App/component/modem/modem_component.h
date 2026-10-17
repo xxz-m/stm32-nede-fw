@@ -71,7 +71,19 @@ typedef struct {
     bool location_valid;       /* true 表示本次上报带坐标                        */
     uint16_t battery_mV;        /* 电池电压，毫伏。                              */
     bool battery_valid;         /* true 才允许发布电池属性，避免失败值污染云端。  */
+    int32_t acc_mg[3];          /* 同批三轴加速度，mg（1000 mg = 1 g）。 */
+    uint64_t timestamp_ms;      /* 原采样UTC毫秒；历史发送不得重新取时。 */
+    uint64_t record_id;         /* 持久记录序号，JSON用字符串避免JS整数精度损失。 */
 } ModemMeasurements;
+
+/*! 上传类别为协议固定值；组件只接收调用方注入的选择，不访问 Store。 */
+enum {
+    MODEM_REPORT_SIGNAL = 0x01U,
+    MODEM_REPORT_ACCELERATION = 0x02U,
+    MODEM_REPORT_ANGLE = 0x04U,
+    MODEM_REPORT_ENVIRONMENT = 0x08U,
+    MODEM_REPORT_ALL = 0x0FU
+};
 
 /*--------------------------------------------------------------- 状态与失败 */
 typedef enum {
@@ -116,7 +128,8 @@ typedef enum {
      *  NOTE (2026-10-14)：在线期收到会话风险通知（如 `+MQTTTO:5` / `+CME ERROR:8002`）
      *  时先查状态：后端归一化状态为 5 才算会话可用，否则判链路失效并
      *  **重建会话（含重新订阅全部主题）**。 */
-    MODEM_RUNTIME_STATE
+    MODEM_RUNTIME_STATE,
+    MODEM_RUNTIME_TIME      /* 查询网络UTC，不阻塞其他AO。 */
 } ModemRuntimeOp;
 
 /*! 新云端命令：完整解析后才交付App，缓冲大小统一取配置宏。 */
@@ -133,6 +146,7 @@ typedef struct {
     ModemPort const *port;
     ModemConfig const *config;
     ModemMeasurements data;
+    uint16_t report_mask; /* 下一条新报文使用的选择，不影响已冻结报文。 */
 
     ModemComponentState state;
     ModemFailure failure;
@@ -207,6 +221,9 @@ typedef struct {
     char report_payload[MODEM_COMPONENT_PAYLOAD_MAX];
     bool cell_requested;
     bool location_requested;
+    bool time_requested, time_result_available, time_success, time_seen;
+    uint64_t network_time_ms;
+    uint32_t network_time_received_ms;
     /* NOTE (2026-09-29 删掉 `sequence`)：它原来只服务于报文里的 `"seq":N`，而平台定的
      * 报文形状是 `{"deviceId":…,"properties":{…}}`（没有 seq 这个键）。留一个只增不读的
      * 计数没有意义，要查丢包应当走平台已定义的属性标识符（见 `modem_component.c` 的
@@ -238,6 +255,10 @@ void Modem_Component_Process(ModemComponent *);
 
 /** @brief 请求尽快上报一次数据（下个 Process 周期发出）。 */
 void Modem_Component_RequestReport(ModemComponent *);
+/** @brief 设置下一条上报的类别；零或保留位非零拒绝，默认全选。 */
+bool Modem_Component_SetReportMask(ModemComponent *, uint16_t mask);
+/** @brief 立即冻结已持久化快照，不刷新CSQ、不取当前时间；忙时拒绝。 */
+bool Modem_Component_RequestStoredReport(ModemComponent *);
 
 /** @brief 请求刷新信号；离线由调用者等待在线后再请求。 */
 void Modem_Component_RequestSignal(ModemComponent *);
@@ -253,6 +274,11 @@ void Modem_Component_RequestCellInfo(ModemComponent *);
 * @note 后端未实现（`ModemBackend.location_build` 为空）时本请求被静默丢弃；
 *       定位失败只影响坐标，不影响连接状态与上一次的有效坐标。 */
 void Modem_Component_RequestLocation(ModemComponent *);
+
+/** @brief 在线时请求UTC；不支持、已有请求或未消费结果时拒绝。 */
+bool Modem_Component_RequestTime(ModemComponent *);
+/** @brief 消费取时终态；成功值补偿接收后经过的毫秒，失败不修改输出时间。 */
+bool Modem_Component_TakeTimeResult(ModemComponent *, bool *success, uint64_t *utc_ms);
 
 /** @brief 是否已连上云端（可上报、可下发）。 */
 bool Modem_Component_IsReady(ModemComponent const *);

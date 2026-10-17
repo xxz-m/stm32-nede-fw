@@ -19,7 +19,7 @@ try {
                  (Join-Path $projectRoot 'App\service'), (Join-Path $projectRoot 'App\component\modem'),
                  (Join-Path $projectRoot 'App\component\modem\backend'),
                  (Join-Path $projectRoot 'App\component\ble'))
-    $sources = @('App\app\sensor_cycle.c', 'App\app\ble_runtime.c', 'App\app\report_period.c',
+    $sources = @('App\app\sensor_cycle.c', 'App\app\ble_runtime.c', 'App\app\report_period.c', 'App\app\modem_history.c', 'App\app\modem_clock.c',
                  'App\service\svc_param.c', 'App\service\svc_frame.c',
                  'App\service\svc_filter.c', 'App\component\ble\ble_component.c',
                  'App\component\ble\ble_protocol.c', 'App\component\ble\ble_advertising.c',

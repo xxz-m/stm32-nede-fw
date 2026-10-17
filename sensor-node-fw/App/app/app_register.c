@@ -1,6 +1,7 @@
 ﻿/* App层：设备寄存器地址映射；STM32F103 / QV，不直接访问外设或其他AO的测量状态。 */
 #include "app_register.h"
 #include "report_period.h"
+#include "measurement_config.h"
 #include "store.h"
 #include <string.h>
 #include <limits.h>
@@ -55,7 +56,7 @@ SvcRegisterStatus App_Register_Read(void *context, uint8_t address, uint16_t *va
     if (address >= 0x01U && address <= 0x03U) {
         if (!App_Store_ConfigResolved()) { return SVC_REG_XX; }
         *value = address == 1U ? (uint16_t)App_ReportPeriod_Minutes() :
-                 address == 2U ? APP_CFG_SCL3300_MODE : APP_CFG_REGISTER_REPORT_MASK;
+                 address == 2U ? App_MeasurementConfig_Mode() : App_MeasurementConfig_ReportMask();
         return SVC_REG_OK;
     }
     if ((address >= 0x40U && address <= 0x4BU) || (address >= 0x50U && address <= 0x55U)) {
@@ -87,7 +88,7 @@ SvcRegisterStatus App_Register_Read(void *context, uint8_t address, uint16_t *va
     return SVC_REG_XY;
 }
 
-/** @brief 周期复用Store异步保存；未接入运行控制的配置拒绝写入。 */
+/** @brief 配置统一更新 Store 影子并异步保存，硬件模式由采样 AO 在批次边界应用。 */
 SvcRegisterStatus App_Register_Write(void *context, uint8_t address, uint16_t value) {
     AppStoreInfo info;
     (void)context;
@@ -95,7 +96,12 @@ SvcRegisterStatus App_Register_Write(void *context, uint8_t address, uint16_t va
         if ((address == 1U && (value < APP_CFG_MODEM_TRANS_INTERVAL_MIN || value > APP_CFG_MODEM_TRANS_INTERVAL_MAX)) ||
             (address == 2U && (value < 1U || value > 4U)) ||
             (address == 3U && (value == 0U || (value & 0xFFF0U) != 0U))) { return SVC_REG_OV; }
-        if (address != 1U) { return SVC_REG_NP; }
+        if (address == 2U) {
+            return App_MeasurementConfig_SetMode(value) == SVC_OK ? SVC_REG_OK : SVC_REG_SE;
+        }
+        if (address == 3U) {
+            return App_MeasurementConfig_SetReportMask(value) == SVC_OK ? SVC_REG_OK : SVC_REG_SE;
+        }
         App_Store_Info(&info);
         if (!info.resolved || !info.present || APP_CFG_STORE_ENABLE == 0U) { return SVC_REG_SE; }
         return App_ReportPeriod_SetMinutes(value) == SVC_OK ? SVC_REG_OK : SVC_REG_SE;

@@ -13,6 +13,10 @@
 *  改为三轴倾角（0.01° 标度）+ 片内温度（0.01 °C）。 */
 typedef struct {
     QEvt super;
+    uint64_t timestamp_ms;
+    bool time_valid;
+    uint8_t mode;
+    uint16_t report_mask;
     int32_t temperature_cC;   /* 片内温度，0.01 °C */
     int32_t angle_x_cdeg;     /* X 轴倾角，0.01°   */
     int32_t angle_y_cdeg;     /* Y 轴倾角，0.01°   */
@@ -27,6 +31,8 @@ typedef struct {
 /** @brief 所有来源请求同一采集上报事件；true仅表示入队，忙时合并。 */
 bool Modem_RequestReport(void);
 void Modem_RequestSignal(void);
+/** @brief 仅投递校时请求，平台不提供时间值；模组UTC查询与RTC提交异步执行。 */
+bool Modem_RequestTimeSync(void);
 void Modem_ctor(void);
 void Modem_start(void);
 void Modem_uartRxIsrSink(void);

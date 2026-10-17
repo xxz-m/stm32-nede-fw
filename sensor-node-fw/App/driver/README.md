@@ -1,10 +1,12 @@
 ---
 status: 进行中
 owner: 待填
-updated: 2026-10-14
+updated: 2026-10-17
 ---
 
 # 器件驱动层（Driver）
+
+2026-10-17：`DRV_Sensor_SetMode(1..4)` 受理非阻塞模式切换；相同模式幂等，未就绪或有未收取SPI帧/作业返回BUSY，不抢占共享总线、不丢DMA缓冲。采样AO在完整批次交付后调用，复用复位/模式写入/稳定等待/STATUS清除/自检流程。加速度灵敏度与稳定等待取驱动当前模式，编译宏仅作启动默认；`DRV_Sensor_Mode()` 只在采样上下文使用。负角度补码修复保留。验证：`powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/scl3300_test.ps1`，新增真实SPI模式指令/四种灵敏度、忙态事务保留和整批边界；L5待上板。
 
 层次位置：App 应用层 → Service 服务层 → **Driver 器件驱动层** → BSP → HAL/CMSIS
 

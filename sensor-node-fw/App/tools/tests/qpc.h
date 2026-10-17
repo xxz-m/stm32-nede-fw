@@ -22,7 +22,14 @@ static inline void QTimeEvt_ctorX(QTimeEvt *t, QActive *ao, unsigned sig, unsign
     (void)t; (void)ao; (void)sig; (void)rate;
 }
 static inline void QTimeEvt_armX(QTimeEvt *t, unsigned first, unsigned period) { (void)t; (void)first; (void)period; }
+#ifdef TEST_HISTORY_MESSAGES
+void *testEventAllocate(size_t size,QSignal signal);
+bool testEventPost(QActive *ao,QEvt const *event);
+#define Q_NEW_X(e,type,margin,signal) ((e)=(type *)testEventAllocate(sizeof(type),(QSignal)(signal)))
+static inline bool testPost(QActive *ao,QEvt const *e) { return testEventPost(ao,e); }
+#else
 static inline bool testPost(QActive *ao, QEvt const *e) { (void)ao; (void)e; return true; }
+#endif
 #define QACTIVE_POST_X(ao,e,margin,sender) testPost(ao,e)
 static inline void testStart(QActive *ao, QEvt const **queue) {
     QEvt const entry = {Q_ENTRY_SIG,0U,0U}; (void)queue;

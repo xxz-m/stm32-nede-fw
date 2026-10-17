@@ -28,6 +28,10 @@
 #include "command_dispatch.h"
 #include "app_register.h"
 #include "cloud_command.h"
+#include "measurement_config.h"
+#include "modem_history.h"
+#include "modem_clock.h"
+#include "bsp_rtc.h"
 #include "modem_component.h"
 #include "store.h"
 #include "svc_log.h"
@@ -51,6 +55,9 @@ typedef struct {
     DrvButton button;
     ModemReportRequest manualReport;
     AppRegisterSnapshot registers;
+    ModemHistory history;
+    ModemClock clock;
+    bool reportWaiting, firstSample;
     bool measurementValid;
     bool samplePending;
     uint32_t signalRevision; /* 信号查询完成序号，用事件通知蓝牙最新 CSQ。 */
@@ -73,9 +80,17 @@ QActive * const AO_Modem = &l_modem.super;
 static QEvt const *l_queue[12];
 /** @brief 投递采样请求，不调用另一个 AO 的状态机。 */
 static void requestMeasurement(Modem *me) {
-    if (!me->samplePending && Sensor_RequestSample(SENSOR_TARGET_CLOUD)) {
+    uint64_t time;
+    if(!BSP_rtcNowMs(&time)) {
+        /* 尚未校时仍允许本地/BLE获得新数据；云端历史不能伪造绝对时间。 */
+        if(me->reportWaiting) { (void)Sensor_RequestSample(SENSOR_TARGET_BLE); me->reportWaiting=false; }
+        return;
+    }
+    if (!me->samplePending && !me->history.save_pending && me->history.ready && BSP_rtcNowMs(&time) && Sensor_RequestSample(SENSOR_TARGET_CLOUD)) {
         me->samplePending = true;
         me->measurementValid = false;
+        me->reportWaiting=false;
+        if(Modem_Component_IsReady(&me->component)) { Modem_Component_RequestSignal(&me->component); }
     }
 }
 /** @brief 消费组件终态；成功打印实际冻结的 JSON，失败不打印测量数据。 */
@@ -83,6 +98,7 @@ static void consumeComponentResult(Modem *me) {
     bool success;
     char const *json = Modem_Component_TakeReportResult(&me->component, &success);
     if (json != (char const *)0) {
+        App_ModemHistory_Published(&me->history,success,BSP_uptimeMs());
         if (success) {
             LOG_WRITE("cloud> sent "); LOG_WRITE(json); LOG_WRITE("\r\n");
         } else { LOG_W("modem: publish failed reason=%u", (unsigned)me->component.failure); }
@@ -227,6 +243,7 @@ static void serveDownlinkCommand(Modem *me) {
     struct ModemCommandRequest wire;
     AppCommandResult result;
     if (!Modem_Component_TakeCommand(&me->component, &wire)) { return; }
+    me->registers.time_sync_status=me->clock.status;
     App_CloudCommand_Dispatch(&wire, &me->registers, &result);
     Modem_Component_CompleteCommand(&me->component, wire.id, wire.command,
                                     result.raw);
@@ -263,6 +280,11 @@ static QState active(Modem * const me, QEvt const * const e) {
                   (unsigned long)BSP_modemUartBaud());
             return Q_HANDLED();
         case MODEM_PROCESS_SIG: {
+            BSP_rtcProcess();
+            App_ModemClock_Process(&me->clock,&me->component,BSP_uptimeMs());
+            App_ModemHistory_Process(&me->history,&me->component,BSP_uptimeMs());
+            if(me->reportWaiting) { requestMeasurement(me); }
+            (void)Modem_Component_SetReportMask(&me->component, App_MeasurementConfig_ReportMask());
             /* 连接等待与断电重连期间也处理按键，最多保留一次待发请求。 */
 #if (APP_CFG_BUTTON_ENABLE != 0U)
             if (DRV_Button_Poll(&me->button)) {
@@ -381,10 +403,8 @@ static QState active(Modem * const me, QEvt const * const e) {
                 me->component.sample_interval_min = reportIntervalMin();
                 logReady(me);
                 /* 首次上线与重新上线先采再发，不发布组件的初始化缓存。 */
-                if (me->component.report_enabled) {
-                    me->reportTicks = 0U;
-                    (void)Modem_RequestReport();
-                }
+                me->firstSample=true;
+                App_History_RequestHead();
             }
             me->component.sample_interval_min = reportIntervalMin();
 #if (APP_CFG_MODEM_SESSION_CHECK_PERIOD_S != 0U)
@@ -393,7 +413,12 @@ static QState active(Modem * const me, QEvt const * const e) {
                 Modem_Component_RequestSessionCheck(&me->component);
             }
 #endif
-            App_ModemReport_TrySend(&me->manualReport, &me->component, me->measurementValid);
+            if(me->firstSample && me->history.ready) {
+                uint64_t time;
+                if(!BSP_rtcNowMs(&time)) { return Q_HANDLED(); }
+                if(!me->history.available && !me->history.save_pending && me->component.report_enabled) { me->reportWaiting=true; }
+                me->firstSample=false;
+            }
             if (++me->cellTicks >= MODEM_CELL_TICKS) {
                 me->cellTicks = 0U;
                 Modem_Component_RequestCellInfo(&me->component);
@@ -405,17 +430,31 @@ static QState active(Modem * const me, QEvt const * const e) {
             return Q_HANDLED();
         }
         case MODEM_RX_SIG:
+            (void)Modem_Component_SetReportMask(&me->component, App_MeasurementConfig_ReportMask());
             Modem_Component_Process(&me->component);
             consumeComponentResult(me);
+            App_ModemClock_Process(&me->clock,&me->component,BSP_uptimeMs());
             serveDownlinkCommand(me);
             return Q_HANDLED();
         case SYS_MODEM_SIGNAL_REQUEST_SIG:
             if (Modem_Component_IsReady(&me->component)) { Modem_Component_RequestSignal(&me->component); }
             return Q_HANDLED();
+        case SYS_MODEM_TIME_SYNC_SIG:
+            if(!App_ModemClock_Request(&me->clock,&me->component)) { LOG_W("rtc: calibration request busy or unavailable"); }
+            return Q_HANDLED();
         case SYS_REPORT_REQUEST_SIG:
             LOG_I("report: unified sample requested");
+            me->reportWaiting=true;
             requestMeasurement(me);
             return Q_HANDLED();
+        case SYS_HISTORY_HEAD_SIG: {
+            HistoryHeadEvt const *head=(HistoryHeadEvt const *)e;
+            App_ModemHistory_Head(&me->history,head,BSP_uptimeMs());
+            me->registers.history_ready=head->ready;
+            me->registers.history_head=head->available?head->record.sequence:0U;
+            me->registers.history_acked=head->acknowledged;
+            return Q_HANDLED();
+        }
         case MODEM_MEASUREMENT_SIG: {
             ModemMeasurementEvt const *snapshot = (ModemMeasurementEvt const *)e;
             me->registers.temperature_cC = snapshot->temperature_cC;
@@ -438,9 +477,13 @@ static QState active(Modem * const me, QEvt const * const e) {
             me->component.data.angle_x_cdeg = snapshot->angle_x_cdeg;
             me->component.data.angle_y_cdeg = snapshot->angle_y_cdeg;
             me->component.data.angle_z_cdeg = snapshot->angle_z_cdeg;
+            memcpy(me->component.data.acc_mg, snapshot->acc_mg, sizeof(me->component.data.acc_mg));
             me->component.data.battery_mV = snapshot->battery_mV;
             me->component.data.battery_valid = snapshot->battery_valid;
-            App_ModemReport_Request(&me->manualReport);
+            if(!App_ModemHistory_Capture(&me->history,snapshot,&me->component,snapshot->report_mask)) {
+                LOG_W("history: sample has no valid UTC or save is pending; not published");
+                if(!snapshot->time_valid) { me->reportWaiting=true; }
+            }
             return Q_HANDLED();
         }
         default:
@@ -459,7 +502,7 @@ bool Modem_IsUplinkIdle(void) {
      *   两者都空 = 该发的都发出去了，可以安全复位。
      *   本函数只读、不加锁：QV 单栈协作，AO_System 读它时 AO_Modem 一定不在运行
      *   （状态处理函数运行到完成才让出），因此不会读到半个状态。 */
-    return (!l_modem.component.reply_pending) &&
+    return !l_modem.history.save_pending && (!l_modem.component.reply_pending) &&
            (l_modem.component.runtime_op == MODEM_RUNTIME_NONE);
 }
 
@@ -492,6 +535,8 @@ void Modem_ctor(void) {
     me->measurementValid = false; me->samplePending = false; me->signalRevision = 0U;
     memset(&me->registers, 0, sizeof(me->registers));
     App_ModemReport_Init(&me->manualReport);
+    App_ModemHistory_Init(&me->history); me->reportWaiting=false; me->firstSample=false;
+    App_ModemClock_Init(&me->clock);
 #if (APP_CFG_BUTTON_ENABLE != 0U)
     DRV_Button_Init(&me->button);
 #endif
@@ -512,6 +557,11 @@ bool Modem_RequestReport(void) {
 void Modem_RequestSignal(void) {
     static QEvt const evt = {(QSignal)SYS_MODEM_SIGNAL_REQUEST_SIG, 0U, 0U};
     (void)QACTIVE_POST_X(AO_Modem, &evt, 0U, (void *)0);
+}
+
+bool Modem_RequestTimeSync(void) {
+    static QEvt const event={(QSignal)SYS_MODEM_TIME_SYNC_SIG,0U,0U};
+    return QACTIVE_POST_X(AO_Modem,&event,0U,(void *)0);
 }
 
 #endif /* APP_CFG_MODEM_ENABLE != 0U */

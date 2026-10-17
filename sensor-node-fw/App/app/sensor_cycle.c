@@ -3,11 +3,19 @@
 #include "sensor_cycle.h"
 #include "app_config.h"
 #include "bsp.h"
+#include "bsp_rtc.h"
 #include "drv_battery.h"
 #include "svc_log.h"
 #include <string.h>
 
-void App_SensorCycle_Init(SensorCycle *c) { memset(c, 0, sizeof(*c)); }
+void App_SensorCycle_Init(SensorCycle *c) {
+    memset(c, 0, sizeof(*c)); c->requested_mode = APP_CFG_SCL3300_MODE;
+    c->requested_report_mask=APP_CFG_REGISTER_REPORT_MASK;
+}
+bool App_SensorCycle_SetMode(SensorCycle *c, uint8_t mode) {
+    if (mode < 1U || mode > 4U) { return false; }
+    c->requested_mode = mode; return true;
+}
 void App_SensorCycle_Request(SensorCycle *c, uint8_t targets) {
     if (c->active) { c->result.targets |= targets; }
     else { c->pending |= targets; }
@@ -66,8 +74,12 @@ void App_SensorCycle_Process(SensorCycle *c) {
     if (!c->active) {
         /* 超时/取消可能留下已完成的 SPI 作业，必须消费后才可再次发起。 */
         if (DRV_Sensor_IsDone()) { DrvSensorSample unused; (void)DRV_Sensor_GetSample(&unused); }
+        /* 完整批次交付后才能切换；模式变化引发的自检由驱动继续非阻塞推进。 */
+        if (DRV_Sensor_SetMode(c->requested_mode) != DRV_OK) { return; }
         if (c->pending == 0U) { return; }
         memset(&c->result, 0, sizeof(c->result));
+        c->result.time_valid=BSP_rtcNowMs(&c->result.timestamp_ms);
+        c->result.report_mask=c->requested_report_mask;
         c->result.targets = c->pending; c->pending = 0U;
         c->active = true; c->started_ms = BSP_uptimeMs(); c->count = 0U;
         c->sensor_pending = false; c->battery_started = false; c->battery_done = false;

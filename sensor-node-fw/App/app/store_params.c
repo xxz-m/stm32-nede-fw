@@ -1,5 +1,6 @@
 ﻿/* App 层：参数影子接口与 AT+CFG? 状态，STM32F103RCT6 / QV；不依赖芯片驱动。 */
 #include "store_internal.h"
+#include "history.h"
 /** @brief 只读参数 RAM 影子，地址稳定，供 BLE/4G 使用。 */
 char const *App_Store_Value(uint8_t id) { return SVC_Param_Value(&STORE_instance.param, id); }
 /** @brief 成功或失败均结束启动等待，不让介质故障阻塞整个应用。 */
@@ -8,7 +9,7 @@ bool App_Store_ConfigResolved(void) { return STORE_instance.resolved; }
 bool App_Store_IsIdle(void) {
     Store const *me = &STORE_instance;
     if (me->phase == STORE_DISABLED) { return true; }
-    return me->resolved && !me->param.dirty && me->phase == STORE_READY && !App_Store_ScanBusy();
+    return me->resolved && !me->param.dirty && me->phase == STORE_READY && !App_Store_ScanBusy() && App_History_Idle();
 }
 /** @brief 修改影子并通知 AO；保存途中编辑以 edit_seq 区分，失败后下一次编辑允许重试。 */
 svc_status_t App_Store_SetName(char const *name, char const *value) {

@@ -6,6 +6,8 @@
 #include "drv_storage.h"
 #include "svc_config_journal_internal.h"
 #include "store_internal.h"
+#include "measurement_config.h"
+#include "history.h"
 #include "app_signals.h"
 #include "svc_log.h"
 #include <stdio.h>
@@ -13,6 +15,14 @@
 #include <string.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 static SvcConfigJournal SVC_configJournal;
+/* 既有参数AO回归隔离历史调度；历史服务另由history_test验证实际Flash流程。 */
+#ifndef TEST_REAL_HISTORY
+void App_History_Init(void) { }
+bool App_History_Busy(void) { return false; }
+bool App_History_Idle(void) { return true; }
+void App_History_Process(void) { }
+void App_History_Dispatch(QEvt const *e) { (void)e; }
+#endif
 static uint8_t media[APP_CFG_FLASH_CAPACITY], baseline[APP_CFG_FLASH_CAPACITY];
 static uint32_t now, mutations, programs, erases, polls;
 static int cut_after = -1, chip_busy;
@@ -89,6 +99,7 @@ static void runDriver(void) {
     CHECK(DRV_Storage_State() != DRV_STORAGE_BUSY && !owned);
 }
 /** @brief 读取日志并检查最终记录里的业务参数。 */
+static unsigned loaded_mode, loaded_mask;
 static unsigned loadValue(void) {
     SvcParam p; SvcConfigJournalInfo info;
     CHECK(SVC_ConfigJournal_LoadStart(&SVC_configJournal) == SVC_OK); runJournal();
@@ -96,6 +107,8 @@ static unsigned loadValue(void) {
     SVC_ConfigJournal_Info(&SVC_configJournal, &info); CHECK(info.present);
     SVC_Param_SetDefaults(&p);
     if (info.loaded) { CHECK(SVC_Param_Decode(&p, SVC_ConfigJournal_Record(&SVC_configJournal), info.length) == SVC_OK); }
+    loaded_mode=(unsigned)atoi(SVC_Param_Value(&p,SVC_PARAM_MEASUREMENT_MODE));
+    loaded_mask=(unsigned)atoi(SVC_Param_Value(&p,SVC_PARAM_REPORT_MASK));
     return (unsigned)atoi(SVC_Param_Value(&p, SVC_PARAM_TRANSINTVL));
 }
 /** @brief 构造合法 ATP1 参数快照并启动实际追加流程。 */
@@ -103,6 +116,8 @@ static void startSave(unsigned value) {
     SvcParam p; uint8_t record[SVC_PARAM_RECORD_MAX]; char text[8]; size_t n;
     SVC_Param_SetDefaults(&p); snprintf(text, sizeof(text), "%u", value);
     CHECK(SVC_Param_SetValue(&p, SVC_PARAM_TRANSINTVL, text) == SVC_OK);
+    CHECK(SVC_Param_SetValue(&p,SVC_PARAM_MEASUREMENT_MODE,value==2U?"4":"1")==SVC_OK);
+    CHECK(SVC_Param_SetValue(&p,SVC_PARAM_REPORT_MASK,value==2U?"12":"15")==SVC_OK);
     n = SVC_Param_Encode(&p, 1U, 1U, record, sizeof(record)); CHECK(n > 0U);
     CHECK(SVC_ConfigJournal_SaveStart(&SVC_configJournal, record, (uint16_t)n) == SVC_OK);
 }
@@ -136,7 +151,37 @@ static void actorTests(void) {
     io_error=false; CHECK(App_Store_SetName("transintvl","5") == SVC_OK);
     for (budget=0U;budget<2000U && !App_Store_IsIdle();++budget) { actorTick(); }
     CHECK(App_Store_IsIdle()); reboot(); CHECK(loadValue()==5U);
-    puts("PASS actual AO edit-during-save, dirty retention, bounded retries and recovery");
+    Store_ctor(); Store_start();
+    for (budget=0U;budget<2000U && !App_Store_ConfigResolved();++budget) { actorTick(); }
+    CHECK(App_MeasurementConfig_SetMode(0U)==SVC_ERR_RANGE);
+    CHECK(App_MeasurementConfig_SetReportMask(16U)==SVC_ERR_RANGE);
+    CHECK(App_MeasurementConfig_SetMode(2U)==SVC_OK);
+    CHECK(App_MeasurementConfig_SetReportMask(12U)==SVC_OK);
+    for (budget=0U;budget<2000U && !App_Store_IsIdle();++budget) { actorTick(); }
+    CHECK(App_Store_IsIdle()); reboot(); CHECK(loadValue()==5U && loaded_mode==2U && loaded_mask==12U);
+    Store_ctor(); Store_start();
+    for (budget=0U;budget<2000U && !App_Store_ConfigResolved();++budget) { actorTick(); }
+    CHECK(App_MeasurementConfig_Mode()==2U && App_MeasurementConfig_ReportMask()==12U);
+    puts("PASS actual AO edit-during-save, dirty retention, bounded retries and persisted mode/mask recovery");
+}
+/** @brief 构造旧8字段记录，保留旧身份/周期并为新增字段补默认值。 */
+static void testSchemaMigration(void) {
+    SvcParam p, restored; uint8_t record[SVC_PARAM_RECORD_MAX]; size_t n, pos; uint16_t crc;
+    CHECK(SVC_PARAM_RECORD_MAX==189U && sizeof(p.value)==400U);
+    SVC_Param_SetDefaults(&p);
+    CHECK(SVC_Param_SetValue(&p,SVC_PARAM_BLE_SN,"OLD-NODE")==SVC_OK);
+    CHECK(SVC_Param_SetValue(&p,SVC_PARAM_TRANSINTVL,"7")==SVC_OK);
+    n=SVC_Param_Encode(&p,9U,2U,record,sizeof(record)); CHECK(n>0);
+    pos=SVC_PARAM_HDR_SIZE;
+    while(record[pos] < SVC_PARAM_MEASUREMENT_MODE) { pos+=2U+record[pos+1U]; }
+    n=pos+SVC_PARAM_CRC_SIZE; record[9]=8U; record[10]=(uint8_t)n; record[11]=(uint8_t)(n>>8U);
+    crc=SVC_Frame_Crc16(record,pos); record[pos]=(uint8_t)crc; record[pos+1U]=(uint8_t)(crc>>8U);
+    SVC_Param_SetDefaults(&restored); CHECK(SVC_Param_Decode(&restored,record,n)==SVC_OK);
+    CHECK(strcmp(SVC_Param_Value(&restored,SVC_PARAM_BLE_SN),"OLD-NODE")==0);
+    CHECK(strcmp(SVC_Param_Value(&restored,SVC_PARAM_TRANSINTVL),"7")==0 && restored.config_version==9U);
+    CHECK(strcmp(SVC_Param_Value(&restored,SVC_PARAM_MEASUREMENT_MODE),"3")==0);
+    CHECK(strcmp(SVC_Param_Value(&restored,SVC_PARAM_REPORT_MASK),"15")==0);
+    puts("PASS legacy 8-field record migration preserves identity/period and adds mode/mask defaults");
 }
 int main(void) {
     uint8_t bytes[20], readback[20]; unsigned i, v; uint32_t p0;
@@ -166,6 +211,7 @@ int main(void) {
         memcpy(media, baseline, sizeof(media)); reboot(); CHECK(loadValue() == 1U);
         cut_after = (int)i; startSave(2U); runJournal(); reboot(); v = loadValue();
         CHECK(v == (i >= 256U ? 2U : 1U));
+        CHECK(loaded_mode==(v==2U?4U:1U) && loaded_mask==(v==2U?12U:15U));
     }
     puts("PASS 257 power-cut points across body/commit, old-or-new recovery");
     memcpy(media, baseline, sizeof(media)); reboot(); CHECK(loadValue() == 1U);
@@ -185,6 +231,7 @@ int main(void) {
             memcpy(media, baseline, sizeof(media)); reboot(); CHECK(loadValue() == 1U);
             cut_after = (int)cuts[i]; startSave(2U); runJournal(); reboot(); v = loadValue(); CHECK(v == 1U || v == 2U);
             CHECK(v == (cuts[i] >= 4352U ? 2U : 1U));
+            CHECK(loaded_mode==(v==2U?4U:1U) && loaded_mask==(v==2U?12U:15U));
         }
     }
     puts("PASS sector rotation and 10 erase/reclaim power-cut points");
@@ -200,6 +247,7 @@ int main(void) {
     sensor_owned = false; runDriver(); CHECK(DRV_Storage_Result() == DRV_OK);
     puts("PASS IO failure preserves old copy; shared-SPI BUSY and yield window");
     actorTests();
+    testSchemaMigration();
     printf("PASS ALL: 267 power-cut cases; program=%lu erase=%lu polls=%lu\n",
            (unsigned long)programs, (unsigned long)erases, (unsigned long)polls);
     return 0;

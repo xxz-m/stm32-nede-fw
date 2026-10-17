@@ -471,6 +471,10 @@ static void feedLine(ModemComponent *me, char const *line, uint32_t now) {
     if (me->at.phase != MODEM_AT_WAITING) {
         return;   /* 空闲时与通知无关的行（模组日志）直接丢 */
     }
+    if(me->runtime_op==MODEM_RUNTIME_TIME && backend->time_parse &&
+       backend->time_parse(line,&me->network_time_ms)) {
+        me->network_time_received_ms=now; me->time_seen=true;
+    }
     /* 应答文本整体留档：入网阶段要从中取 +CEREG / +CSQ / 通道状态。 */
     if ((me->response_len + length + 2U) <= sizeof(me->response)) {
         (void)memcpy(&me->response[me->response_len], line, length);
@@ -479,6 +483,8 @@ static void feedLine(ModemComponent *me, char const *line, uint32_t now) {
         me->response_len++;
         me->response[me->response_len] = '\0';
     }
+    /* UTC作业必须等独立最终OK，不能把含OK的诊断文本误判为完成。 */
+    if(me->runtime_op==MODEM_RUNTIME_TIME && strcmp(line,"OK")!=0 && !ModemAt_LineHasError(line)) { return; }
     (void)ModemAt_Feed(&me->at, line, length, now);
 }
 
@@ -1157,6 +1163,7 @@ static void connectLoop(ModemComponent *me, uint32_t now) {
 static bool buildReport(ModemComponent *me) {
     size_t used;
     int produced;
+    uint16_t mask = me->report_mask;
 
     /* NOTE (为什么 deviceId 不需要 JSON 转义)：它的取值受 `SVC_Param_CheckDeviceId()`
      *   约束（`[A-Za-z0-9-_.]`、非空、不是出厂默认值），不可能含 `"` 或 `\`。
@@ -1164,6 +1171,7 @@ static bool buildReport(ModemComponent *me) {
      * NOTE (为什么不再有 `cmd`/`seq`)：那是自研协议，平台解析不出属性——旧报文在平台
      *   属性页的症状是「暂无属性上报」；`seq` 是给现场查丢包用的，平台格式里没有这个键，
      *   因此**不能**为了好查而留在报文里（多一个键就可能被严格解析器整条丢掉）。 */
+    if (mask == 0U || (mask & ~(uint16_t)MODEM_REPORT_ALL) != 0U) { return false; }
     if ((me->config->device_id == (char const *)0) ||
         (me->config->device_id[0] == '\0')) {
         return false;
@@ -1171,49 +1179,66 @@ static bool buildReport(ModemComponent *me) {
     produced = snprintf(me->payload, sizeof(me->payload),
                         "{\"deviceId\":\"%s\",\"properties\":{",
                         me->config->device_id);
+    if(me->data.timestamp_ms!=0U) {
+        produced=snprintf(me->payload,sizeof(me->payload),
+            "{\"deviceId\":\"%s\",\"timestamp\":%llu,\"recordId\":\"%llu\",\"properties\":{",
+            me->config->device_id,(unsigned long long)me->data.timestamp_ms,(unsigned long long)me->data.record_id);
+    }
 
     if ((produced < 0) || ((size_t)produced >= sizeof(me->payload))) {
         return false;
     }
     used = (size_t)produced;
-    if (!appendDecimal(me->payload, sizeof(me->payload), &used,
+    if ((mask & MODEM_REPORT_ENVIRONMENT) != 0U &&
+        !appendDecimal(me->payload, sizeof(me->payload), &used,
                        MODEM_PROP_TEMPERATURE, me->data.temperature_cC, 2U)) {
         return false;
     }
-    if (!appendDecimal(me->payload, sizeof(me->payload), &used,
+    if ((mask & MODEM_REPORT_ANGLE) != 0U &&
+        !appendDecimal(me->payload, sizeof(me->payload), &used,
                        MODEM_PROP_ANGLE_X, me->data.angle_x_cdeg, 2U)) {
         return false;
     }
-    if (!appendDecimal(me->payload, sizeof(me->payload), &used,
+    if ((mask & MODEM_REPORT_ANGLE) != 0U &&
+        !appendDecimal(me->payload, sizeof(me->payload), &used,
                        MODEM_PROP_ANGLE_Y, me->data.angle_y_cdeg, 2U)) {
         return false;
     }
-    if (!appendDecimal(me->payload, sizeof(me->payload), &used,
+    if ((mask & MODEM_REPORT_ANGLE) != 0U &&
+        !appendDecimal(me->payload, sizeof(me->payload), &used,
                        MODEM_PROP_ANGLE_Z, me->data.angle_z_cdeg, 2U)) {
         return false;
     }
-    if (!appendInteger(me->payload, sizeof(me->payload), &used,
+    if ((mask & MODEM_REPORT_ACCELERATION) != 0U) {
+        if (!appendInteger(me->payload, sizeof(me->payload), &used, "acc_x", me->data.acc_mg[0]) ||
+            !appendInteger(me->payload, sizeof(me->payload), &used, "acc_y", me->data.acc_mg[1]) ||
+            !appendInteger(me->payload, sizeof(me->payload), &used, "acc_z", me->data.acc_mg[2])) {
+            return false;
+        }
+    }
+    if ((mask & MODEM_REPORT_SIGNAL) != 0U &&
+        !appendInteger(me->payload, sizeof(me->payload), &used,
                        MODEM_PROP_SIGNAL, me->data.signal_quality)) {
         return false;
     }
     /* 电池属性采用伏、三位小数；ADC 故障或尚无样本时整项省略。 */
-    if (me->data.battery_valid &&
+    if ((mask & MODEM_REPORT_ENVIRONMENT) != 0U && me->data.battery_valid &&
         !appendDecimal(me->payload, sizeof(me->payload), &used,
                        "battery_voltage", (int32_t)me->data.battery_mV, 3U)) {
         return false;
     }
     /* 取不到的字段整条跳过：宁可报文里没有这个键，也不要报一个假值。 */
-    if ((me->data.tac[0] != '\0') &&
+    if ((mask & MODEM_REPORT_SIGNAL) != 0U && (me->data.tac[0] != '\0') &&
         (!appendText(me->payload, sizeof(me->payload), &used,
                      MODEM_PROP_CELL_TAC, me->data.tac))) {
         return false;
     }
-    if ((me->data.cell_id[0] != '\0') &&
+    if ((mask & MODEM_REPORT_SIGNAL) != 0U && (me->data.cell_id[0] != '\0') &&
         (!appendText(me->payload, sizeof(me->payload), &used,
                      MODEM_PROP_CELL_ID, me->data.cell_id))) {
         return false;
     }
-    if (me->data.location_valid) {
+    if ((mask & MODEM_REPORT_SIGNAL) != 0U && me->data.location_valid) {
         if (!appendDecimal(me->payload, sizeof(me->payload), &used,
                            MODEM_PROP_LOC_LON, me->data.lon_e6, 6U)) {
             return false;
@@ -1548,6 +1573,13 @@ static void startRuntime(ModemComponent *me, ModemRuntimeOp op, uint32_t now) {
              *   因此沿用配置类那档超时，不能用查询类那档很短的超时。 */
             timeout_ms = MODEM_COMPONENT_CONFIG_TIMEOUT_MS;
             break;
+        case MODEM_RUNTIME_TIME:
+            if(!backend->time_build || !backend->time_parse ||
+               !backend->time_build(me,expected,sizeof(expected))) {
+                me->time_requested=false; me->time_success=false; me->time_result_available=true; return;
+            }
+            me->time_seen=false;
+            break;
         default:
             return;
     }
@@ -1577,6 +1609,9 @@ static void startRuntime(ModemComponent *me, ModemRuntimeOp op, uint32_t now) {
             }
             if (status != MODEM_PORT_OK) {
                 me->runtime_op = MODEM_RUNTIME_NONE;
+                if(op==MODEM_RUNTIME_TIME) {
+                    me->time_requested=false; me->time_success=false; me->time_result_available=true; return;
+                }
                 if (op == MODEM_RUNTIME_REPORT) {
                     me->report_success = false; me->report_result_available = true;
                 }
@@ -1599,6 +1634,15 @@ static void finishRuntime(ModemComponent *me, ModemAtResult result) {
 
     me->runtime_op = MODEM_RUNTIME_NONE;
     ModemAt_Reset(&me->at);
+    if(op==MODEM_RUNTIME_TIME) {
+        uint64_t utc=0U;
+        me->time_requested=false;
+        me->time_success=result==MODEM_AT_DONE && me->time_seen &&
+            backend->time_parse(me->response,&utc) && utc==me->network_time_ms;
+        me->time_result_available=true;
+        /* 取时失败只报告本次失败，不能毁掉MQTT连接或覆盖旧RTC。 */
+        return;
+    }
     if (result != MODEM_AT_DONE) {
         me->failure = (result == MODEM_AT_ERROR) ? MODEM_FAILURE_RESPONSE
                                                  : MODEM_FAILURE_TIMEOUT;
@@ -1746,6 +1790,8 @@ static void readyLoop(ModemComponent *me, uint32_t now) {
     }
     if (me->reply_pending) {
         startRuntime(me, MODEM_RUNTIME_REPLY, now);
+    } else if (me->time_requested) {
+        startRuntime(me, MODEM_RUNTIME_TIME, now);
     } else if (me->signal_requested) {
         startRuntime(me, MODEM_RUNTIME_SIGNAL, now);
     } else if (me->report_requested && me->report_enabled) {
@@ -1783,6 +1829,7 @@ void Modem_Component_Init(ModemComponent *me, ModemPort const *port,
     me->state = MODEM_COMPONENT_IDLE;
     me->failure = MODEM_FAILURE_NONE;
     me->report_enabled = true;
+    me->report_mask = MODEM_REPORT_ALL;
     me->data.signal_quality = 99;
     me->sample_interval_min = MODEM_COMPONENT_SAMPLE_MIN;
     me->report_period_ms = (uint32_t)config->report_period_s * 1000U;
@@ -1791,6 +1838,21 @@ void Modem_Component_Init(ModemComponent *me, ModemPort const *port,
     me->state_step = 0U;
     ModemAt_Init(&me->at);
     buildTopics(me);
+}
+
+bool Modem_Component_SetReportMask(ModemComponent *me, uint16_t mask) {
+    if (me == (ModemComponent *)0 || mask == 0U || (mask & ~(uint16_t)MODEM_REPORT_ALL) != 0U) {
+        return false;
+    }
+    me->report_mask = mask;
+    return true;
+}
+
+bool Modem_Component_RequestStoredReport(ModemComponent *me) {
+    if(!me || !Modem_Component_IsReady(me) || me->report_requested || me->runtime_op==MODEM_RUNTIME_REPORT ||
+       me->data.timestamp_ms==0U || me->data.record_id==0U || !buildReport(me)) { return false; }
+    (void)strcpy(me->report_payload,me->payload); me->report_frozen=true;
+    me->report_requested=true; return true;
 }
 
 void Modem_Component_Start(ModemComponent *me) {
@@ -1828,6 +1890,7 @@ void Modem_Component_Start(ModemComponent *me) {
     me->signal_requested = false;
     me->cell_requested = false;
     me->location_requested = false;
+    me->time_requested=false; me->time_result_available=false; me->time_seen=false;
     /* 在线期会话复核状态也要清：新一次连接从零开始（2026-10-14）。 */
     me->session_check = false;
     me->state_step = 0U;
@@ -1902,4 +1965,17 @@ void Modem_Component_RequestLocation(ModemComponent *me) {
 bool Modem_Component_IsReady(ModemComponent const *me) {
     return (me != (ModemComponent const *)0) &&
            (me->state == MODEM_COMPONENT_READY);
+}
+
+bool Modem_Component_RequestTime(ModemComponent *me) {
+    ModemBackend const *backend=Modem_Backend_Get();
+    if(!Modem_Component_IsReady(me) || !backend->time_build || !backend->time_parse ||
+       me->time_requested || me->time_result_available) { return false; }
+    me->time_requested=true; return true;
+}
+bool Modem_Component_TakeTimeResult(ModemComponent *me,bool *success,uint64_t *utc_ms) {
+    if(!me || !success || !utc_ms || !me->time_result_available) { return false; }
+    *success=me->time_success; me->time_result_available=false;
+    if(*success) { *utc_ms=me->network_time_ms+(uint32_t)(nowMs(me)-me->network_time_received_ms); }
+    return true;
 }

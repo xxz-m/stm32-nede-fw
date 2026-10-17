@@ -11,6 +11,8 @@
 #include "ble.h"
 #include "modem.h"
 #include "node.h"
+#include "measurement_config.h"
+#include "store.h"
 Q_DEFINE_THIS_MODULE("sensor")
 void Q_onAssert(char const * const module, int loc);
 static Sensor l_sensor;
@@ -29,6 +31,8 @@ static void deliver(SensorCycleResult const *r) {
     n->snapshot.battery_mV = r->battery_mV;
     n->snapshot.battery_valid = r->battery_valid;
     n->snapshot.valid = r->valid;
+    n->snapshot.history_head=0U; n->snapshot.history_acked=0U; n->snapshot.history_ready=false;
+    n->snapshot.time_sync_status=0U;
     QACTIVE_POST(AO_Node, &n->super, &l_sensor);
 #if APP_CFG_BLE_ENABLE != 0U
     BleMeasurementEvt *b = Q_NEW(BleMeasurementEvt, BLE_MEASUREMENT_SIG);
@@ -40,6 +44,8 @@ static void deliver(SensorCycleResult const *r) {
 #endif
 #if APP_CFG_MODEM_ENABLE != 0U
     ModemMeasurementEvt *m = Q_NEW(ModemMeasurementEvt, MODEM_MEASUREMENT_SIG);
+    m->timestamp_ms=r->timestamp_ms; m->time_valid=r->time_valid; m->mode=DRV_Sensor_Mode();
+    m->report_mask=r->report_mask;
     m->temperature_cC = r->sensor.temp_cC;
     m->angle_x_cdeg = r->sensor.angle_cdeg[0]; m->angle_y_cdeg = r->sensor.angle_cdeg[1];
     m->angle_z_cdeg = r->sensor.angle_cdeg[2]; m->battery_mV = r->battery_mV;
@@ -67,6 +73,11 @@ QState Sensor_state_Sampling(Sensor * const me, QEvt const * const e) {
             App_SensorCycle_Request(&me->cycle, SENSOR_TARGET_BLE); return Q_HANDLED();
         case SENSOR_PROCESS_SIG: {
             SensorCycleResult result;
+            if (!App_Store_ConfigResolved() && !me->cycle.active) {
+                BSP_spiProcess(); DRV_Sensor_Process(); return Q_HANDLED();
+            }
+            (void)App_SensorCycle_SetMode(&me->cycle, App_MeasurementConfig_Mode());
+            me->cycle.requested_report_mask=App_MeasurementConfig_ReportMask();
             App_SensorCycle_Process(&me->cycle);
             if (App_SensorCycle_Take(&me->cycle, &result)) { deliver(&result); }
             return Q_HANDLED();

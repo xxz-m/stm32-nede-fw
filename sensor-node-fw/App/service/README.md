@@ -2,10 +2,14 @@
 title: 服务层规范
 status: 进行中
 owner: 设备端
-updated: 2026-10-14
+updated: 2026-10-17
 ---
 
 # 服务层（Service）
+
+2026-10-17：`svc_history_record` 编解码128字节显式小端记录，包含原采样UTC毫秒、稳定序号、测量/有效位、模式、上传选择和SN；CRC与最后4字节提交标志避免半写记录冒充完整记录。`svc_history`、`svc_history_scan`、`svc_history_write` 实现增量恢复、先存后发FIFO及64字节确认日志，不依赖QP或App；状态由AO_Store独占，底层调用现有异步Storage驱动。模组发送成功后由Modem自动投递完成序号，持久推进队首；内部ACK/HACK命名及原介质格式保留，表示本地发送进度，不要求平台回复。回收已完成扇区前持久化擦除意图；队列满或损坏保留未发送完成数据。地址布局和确认规则见 `docs_sensor/13-寄存器表与读写命令.md` §5。验证：`powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/history_test.ps1`，7组/225个切电场景、RTC模型3组、实际Store事件链1组通过；不代替晶振/真实Flash的L5。
+
+2026-10-17：ATP1参数记录尾部追加 `measurement_mode`（文本1～4，容量2）和 `report_mask`（文本1～15，容量3）。保持旧参数ID和格式版本1，解码旧记录时调用方先填默认值；默认值直接由app_config数值宏生成。新数值字段所有SetValue入口统一校验，非法值不覆盖影子。影子10×40=400 B、记录最大189 B，仍在原256 B日志槽内。验证：`powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/storage_test.ps1`，覆盖旧8字段迁移、实际AO保存/恢复，以及267个切电点的模式/掩码与周期整组旧或新恢复；实际结果见 [[08-改动日志]] #145。
 
 更新：2026-10-14。`svc_register.c/h` 新增可移植寄存器ASCII负载解析、CRC与逐地址结果编码，通过调用方注入read/write端口访问数据，不依赖App/QP/硬件。映射和串口/云端封装由App持有；请求先整帧校验再执行，最多读16项/写6对。怎么验证：`powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/register_test.ps1`，当前能力详见 `docs_sensor/06-协议格式.md`。
 

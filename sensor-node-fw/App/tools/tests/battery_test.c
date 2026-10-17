@@ -139,6 +139,7 @@ int main(void) {
     (void)memset(&modem, 0, sizeof(modem));
     (void)memset(&config, 0, sizeof(config));
     config.device_id = "battery-test"; modem.config = &config;
+    CHECK(Modem_Component_SetReportMask(&modem, MODEM_REPORT_ALL));
     modem.data.battery_mV = 4201U;
     CHECK(buildReport(&modem));
     CHECK(strstr(modem.payload, "battery_voltage") == NULL);

@@ -5,6 +5,8 @@
 #include "ble_runtime.h"
 #include "report_period.h"
 #include "store.h"
+#include "modem_history.h"
+#include "modem_clock.h"
 #include "backend/ble_backend.h"
 #include "drv_battery.h"
 #include "svc_log.h"
@@ -18,6 +20,19 @@
 static char stored_period[8] = "20";
 static svc_status_t store_status = SVC_OK;
 static unsigned store_writes;
+static SvcHistoryRecord submitted_record;
+static unsigned submitted_count;
+static bool history_accept=true;
+static bool completion_accept=true;
+static unsigned completion_requests;
+static uint64_t completed_record;
+bool App_History_Acknowledge(uint64_t sequence) {
+    if(!completion_accept) { return false; }
+    ++completion_requests; completed_record=sequence; return true;
+}
+bool App_History_Append(SvcHistoryRecord const *record) {
+    if(!history_accept) { return false; } submitted_record=*record; ++submitted_count; return true;
+}
 char const *App_Store_Value(uint8_t id) { CHECK(id == SVC_PARAM_TRANSINTVL); return stored_period; }
 svc_status_t App_Store_SetName(char const *name, char const *value) {
     CHECK(strcmp(name,"transintvl")==0);
@@ -26,11 +41,25 @@ svc_status_t App_Store_SetName(char const *name, char const *value) {
     return SVC_OK;
 }
 static uint32_t clock_ms;
+static bool rtc_valid=true, rtc_accept=true;
+static uint64_t rtc_base=APP_CFG_TIME_MIN_MS;
+static unsigned rtc_sets;
 static unsigned sensor_starts, battery_starts, sensor_ticks, battery_ticks;
 static bool sensor_busy, sensor_done, sensor_stuck, battery_busy, battery_done;
 static drv_status_t sensor_status, battery_status;
 static int32_t angle;
+static uint8_t sensor_mode = APP_CFG_SCL3300_MODE;
+drv_status_t DRV_Sensor_SetMode(uint8_t mode) {
+    if (mode < 1U || mode > 4U) { return DRV_ERR_PARAM; }
+    if (mode == sensor_mode) { return DRV_OK; }
+    if (sensor_busy || sensor_done) { return DRV_ERR_BUSY; }
+    sensor_mode = mode; return DRV_OK;
+}
 uint32_t BSP_uptimeMs(void) { return clock_ms; }
+bool BSP_rtcNowMs(uint64_t *out) { *out=rtc_base+clock_ms; return rtc_valid; }
+bool BSP_rtcSetMs(uint64_t value) {
+    if(!rtc_accept) { return false; } rtc_base=value-clock_ms; rtc_valid=true; ++rtc_sets; return true;
+}
 void BSP_spiProcess(void) { }
 void SVC_Log_Printf(svc_log_lvl_t lvl, char const *fmt, ...) { (void)lvl; (void)fmt; }
 void DRV_Sensor_Process(void) {
@@ -70,7 +99,7 @@ DrvBatteryDiagnostic DRV_Battery_GetDiagnostic(void) {
 static void resetCycle(SensorCycle *c) {
     clock_ms=0; sensor_starts=battery_starts=0;
     sensor_busy=sensor_done=sensor_stuck=battery_busy=battery_done=false;
-    sensor_status=battery_status=DRV_OK; angle=100;
+    sensor_status=battery_status=DRV_OK; angle=100; sensor_mode=APP_CFG_SCL3300_MODE;
     App_SensorCycle_Init(c);
 }
 static SensorCycleResult completeCycle(SensorCycle *c) {
@@ -88,14 +117,17 @@ static void testCycle(void) {
     for(i=0;i<500U;++i) { clock_ms+=20U; App_SensorCycle_Process(&c); }
     CHECK(sensor_starts==0U && battery_starts==0U);
     App_SensorCycle_Request(&c,SENSOR_TARGET_CLOUD); App_SensorCycle_Process(&c);
+    c.requested_report_mask=2U;
     App_SensorCycle_Request(&c,SENSOR_TARGET_BLE);
     for(i=0;i<10U;++i) { clock_ms+=20U; App_SensorCycle_Process(&c); }
     CHECK(!App_SensorCycle_Take(&c,&r)); /* 倾角已齐也必须等本次电池终态。 */
     r=completeCycle(&c);
     CHECK(r.valid && r.targets==3U && r.battery_valid && r.battery_mV==3670U);
     CHECK(sensor_starts==4U && battery_starts==1U && r.sensor.angle_cdeg[0]==250);
+    CHECK(r.time_valid && r.timestamp_ms==APP_CFG_TIME_MIN_MS+10000U && r.report_mask==15U);
     angle=2000; App_SensorCycle_Request(&c,SENSOR_TARGET_CLOUD); r=completeCycle(&c);
     CHECK(r.sensor.angle_cdeg[0]==2150 && sensor_starts==8U); /* 不混入上一批。 */
+    CHECK(r.report_mask==2U);
     puts("PASS idle, merged requests, complete battery, and batch filter reset");
     resetCycle(&c); battery_status=DRV_ERR_BUS;
     App_SensorCycle_Request(&c,SENSOR_TARGET_CLOUD); r=completeCycle(&c);
@@ -235,6 +267,37 @@ static void captureModemTrace(void *ctx, char const *text) {
     }
 }
 static ModemPort mp={NULL,writeModem,testReadPort,tickPort,captureModemTrace};
+/** @brief 逐个验证15种合法上传选择、单位、缺失字段及非法值无副作用。 */
+static void testReportMask(void) {
+    ModemComponent m; ModemConfig cfg={0}; unsigned mask;
+    cfg.product_id="test-product"; cfg.device_id="test-device";
+    Modem_Component_Init(&m,&mp,&cfg);
+    m.data.temperature_cC=-123; m.data.angle_x_cdeg=-3;
+    m.data.acc_mg[0]=-1000; m.data.acc_mg[1]=0; m.data.acc_mg[2]=1000;
+    m.data.battery_valid=true; m.data.battery_mV=3700;
+    strcpy(m.data.tac,"ABCD"); strcpy(m.data.cell_id,"1234");
+    m.data.location_valid=true; m.data.lon_e6=123456789; m.data.lat_e6=-12345678;
+    for(mask=1;mask<=15;++mask) {
+        CHECK(Modem_Component_SetReportMask(&m,(uint16_t)mask) && buildReport(&m));
+        CHECK(strstr(m.payload,"\"deviceId\":\"test-device\"") && !strstr(m.payload,"{,") && !strstr(m.payload,",}"));
+        CHECK((strstr(m.payload,"signal_quality")!=NULL)==((mask&1U)!=0));
+        CHECK((strstr(m.payload,"cell_tac")!=NULL)==((mask&1U)!=0));
+        CHECK((strstr(m.payload,"location_lat")!=NULL)==((mask&1U)!=0));
+        CHECK((strstr(m.payload,"\"acc_x\":-1000")!=NULL)==((mask&2U)!=0));
+        CHECK((strstr(m.payload,"\"acc_y\":0")!=NULL)==((mask&2U)!=0));
+        CHECK((strstr(m.payload,"\"acc_z\":1000")!=NULL)==((mask&2U)!=0));
+        CHECK((strstr(m.payload,"\"angle_x\":-0.03")!=NULL)==((mask&4U)!=0));
+        CHECK((strstr(m.payload,"\"temperature\":-1.23")!=NULL)==((mask&8U)!=0));
+        CHECK((strstr(m.payload,"\"battery_voltage\":3.700")!=NULL)==((mask&8U)!=0));
+    }
+    CHECK(!Modem_Component_SetReportMask(&m,0) && !Modem_Component_SetReportMask(&m,16));
+    CHECK(!Modem_Component_SetReportMask(&m,UINT16_MAX) && m.report_mask==15U);
+    m.data.battery_valid=false; m.data.location_valid=false; m.data.tac[0]=m.data.cell_id[0]=0;
+    CHECK(buildReport(&m) && !strstr(m.payload,"battery_voltage") && !strstr(m.payload,"location_") && !strstr(m.payload,"cell_"));
+    CHECK(Modem_Component_SetReportMask(&m,2U) && buildReport(&m));
+    CHECK(strcmp(m.payload,"{\"deviceId\":\"test-device\",\"properties\":{\"acc_x\":-1000,\"acc_y\":0,\"acc_z\":1000}}") == 0);
+    puts("PASS all 15 report masks, acceleration mg, negative angles, omission and invalid-mask retention");
+}
 #if (MODEM_COMPONENT_BACKEND == MODEM_BACKEND_MN316)
 static void testModem(void) {
     ModemComponent m; ModemConfig cfg={0}; char saved[MODEM_COMPONENT_PAYLOAD_MAX];
@@ -253,6 +316,7 @@ static void testModem(void) {
     CHECK(strstr(saved,"\"signal_quality\":15") && strstr(saved,"\"battery_voltage\":3.670"));
     CHECK(Modem_Component_TakeReportResult(&m,&success)==NULL);
     m.data.temperature_cC=9900; strcpy(m.payload,"downlink-overwrite");
+    CHECK(Modem_Component_SetReportMask(&m,MODEM_REPORT_ENVIRONMENT));
     feed("+CME ERROR:8002\r\n"); Modem_Component_Process(&m);
     result=Modem_Component_TakeReportResult(&m,&success);
     CHECK(result && !success && strcmp(result,saved)==0 && m.report_requested);
@@ -277,6 +341,7 @@ static void testModem(void) {
     CHECK(result && success && strcmp(result,saved)==0 && !m.report_requested);
     CHECK(Modem_Component_TakeReportResult(&m,&success)==NULL);
     puts("PASS fresh first-report gate, CSQ refresh, frozen retry payload, and ACK-only success");
+    CHECK(Modem_Component_SetReportMask(&m,MODEM_REPORT_ALL));
     Modem_Component_RequestReport(&m); Modem_Component_Process(&m);
     CHECK(m.runtime_op==MODEM_RUNTIME_SIGNAL);
     feed("ERROR\r\n"); Modem_Component_Process(&m); CHECK(m.data.signal_quality==99);
@@ -376,6 +441,7 @@ static void testModem(void) {
     result=Modem_Component_TakeReportResult(&m,&success);
     CHECK(result && !success && strcmp(result,saved)==0 && m.report_requested);
     m.data.temperature_cC=9900;
+    CHECK(Modem_Component_SetReportMask(&m,MODEM_REPORT_ENVIRONMENT));
     clock_ms+=MODEM_COMPONENT_UPLINK_RETRY_MS; Modem_Component_Process(&m);
     CHECK(m.runtime_op==MODEM_RUNTIME_REPORT && strcmp(saved,m.report_payload)==0);
     feed("+SENDR:0\r\nOK\r\n"); Modem_Component_Process(&m);
@@ -463,12 +529,134 @@ static void testSubscribeSet(void) {
     puts("PASS command topic is subscribed (command-only switch is off)");
 #endif
 }
-int main(void) {
-    testCycle(); testBle(); testUnifiedPeriod(); testModem(); testSessionCheck(); testSubscribeSet();
-#if (MODEM_COMPONENT_BACKEND == MODEM_BACKEND_ML307C)
-    puts("workflow tests: 12 groups passed (ML307C)");
+/** @brief 真实Modem历史编排：先存后发，成功自动推进、失败保留、积压每60秒一条。 */
+static void testHistoryWorkflow(void) {
+    ModemHistory h; ModemComponent m; ModemConfig cfg={0}; HistoryHeadEvt head={0}; ModemMeasurementEvt sample={0};
+    char frozen[MODEM_COMPONENT_PAYLOAD_MAX]; uint64_t sample_time=1791865200123ULL;
+    cfg.product_id="test-product"; cfg.device_id="test-device";
+    Modem_Component_Init(&m,&mp,&cfg); finishPlan(&m); m.cell_requested=false; m.signal_requested=false;
+    App_ModemHistory_Init(&h); head.ready=true; App_ModemHistory_Head(&h,&head,0);
+    sample.timestamp_ms=sample_time; sample.time_valid=sample.valid=sample.battery_valid=true;
+    sample.mode=3; sample.angle_x_cdeg=-3; sample.temperature_cC=2440; sample.battery_mV=3993; sample.acc_mg[2]=991;
+    m.data.signal_quality=24; strcpy(m.data.tac,"146c"); strcpy(m.data.cell_id,"250ba81");
+    CHECK(App_ModemHistory_Capture(&h,&sample,&m,15U)); CHECK(!App_ModemHistory_Capture(&h,&sample,&m,2U));
+    history_accept=false; App_ModemHistory_Process(&h,&m,0); CHECK(!h.append_sent && !m.report_requested);
+    history_accept=true; App_ModemHistory_Process(&h,&m,1); CHECK(h.append_sent && h.save_pending && !m.report_requested && submitted_count==1U);
+    head.record=submitted_record; head.saved_token=head.record.sequence; head.record.sequence=42U; head.available=true;
+    App_ModemHistory_Head(&h,&head,2); CHECK(!h.save_pending && h.available);
+    m.data.signal_quality=99; App_ModemHistory_Process(&h,&m,2);
+    CHECK(m.report_requested && m.report_frozen && !m.signal_requested);
+    CHECK(strstr(m.report_payload,"\"timestamp\":1791865200123") && strstr(m.report_payload,"\"recordId\":\"42\""));
+    CHECK(strstr(m.report_payload,"\"signal_quality\":24") && m.data.signal_quality==99 && m.data.timestamp_ms==0U);
+    strcpy(frozen,m.report_payload); m.report_requested=false; App_ModemHistory_Published(&h,false,10);
+    App_ModemHistory_Process(&h,&m,60009); CHECK(!m.report_requested && h.available);
+    App_ModemHistory_Process(&h,&m,60010); CHECK(m.report_requested && strcmp(frozen,m.report_payload)==0);
+    m.report_requested=false; App_ModemHistory_Published(&h,true,60020);
+    completion_accept=false; App_ModemHistory_Process(&h,&m,60020);
+    CHECK(h.complete_sequence==42U && !h.completion_posted && !m.report_requested && completion_requests==0U);
+    completion_accept=true; App_ModemHistory_Process(&h,&m,60021);
+    CHECK(h.completion_posted && completion_requests==1U && completed_record==42U);
+    App_ModemHistory_Process(&h,&m,120021); CHECK(!m.report_requested && completion_requests==1U);
+    head.available=false; head.acknowledged=42U; App_ModemHistory_Head(&h,&head,120022);
+    CHECK(!h.available && h.complete_sequence==0U);
+    m.report_requested=false; m.state=MODEM_COMPONENT_FAILED; head.available=true; head.record.sequence=43U; head.backlog=true;
+    App_ModemHistory_Head(&h,&head,70000); App_ModemHistory_Process(&h,&m,70000);
+    m.state=MODEM_COMPONENT_READY; App_ModemHistory_Process(&h,&m,80000); CHECK(!m.report_requested);
+    App_ModemHistory_Process(&h,&m,139999); CHECK(!m.report_requested);
+    App_ModemHistory_Process(&h,&m,140000); CHECK(m.report_requested && strstr(m.report_payload,"\"recordId\":\"43\""));
+    CHECK(strstr(m.report_payload,"1791865200123"));
+    m.report_requested=false; App_ModemHistory_Published(&h,true,140001); App_ModemHistory_Process(&h,&m,140001);
+    CHECK(completed_record==43U && completion_requests==2U);
+    head.acknowledged=43U; head.record.sequence=44U; App_ModemHistory_Head(&h,&head,140002);
+    App_ModemHistory_Process(&h,&m,200001); CHECK(!m.report_requested);
+    App_ModemHistory_Process(&h,&m,200002); CHECK(m.report_requested && strstr(m.report_payload,"\"recordId\":\"44\""));
+    m.report_requested=false; App_ModemHistory_Published(&h,true,200003); App_ModemHistory_Process(&h,&m,200003);
+    CHECK(completed_record==44U && completion_requests==3U);
+    head.available=false; head.backlog=false; head.acknowledged=44U; App_ModemHistory_Head(&h,&head,200004);
+    App_ModemHistory_Process(&h,&m,260004); CHECK(!m.report_requested);
+    head.available=true; head.record.sequence=45U; head.record.timestamp_ms=sample_time+600000U;
+    App_ModemHistory_Head(&h,&head,800004); App_ModemHistory_Process(&h,&m,800004);
+    CHECK(m.report_requested && strstr(m.report_payload,"\"recordId\":\"45\"") && strstr(m.report_payload,"1791865800123"));
+    puts("PASS store-before-send, failed-send retention, automatic durable removal/backpressure, stable time and 60-second backlog replay");
+    m.report_requested=false; m.runtime_op=MODEM_RUNTIME_NONE;
+    m.data.record_id=UINT64_MAX; m.data.timestamp_ms=APP_CFG_TIME_MAX_MS-1U;
+    m.data.location_valid=true; m.data.lon_e6=-180000000; m.data.lat_e6=-90000000;
+    strcpy(m.data.tac,"FFFFFFFF"); strcpy(m.data.cell_id,"FFFFFFFF");
+    m.data.acc_mg[0]=-10922; m.data.acc_mg[1]=-10922; m.data.acc_mg[2]=-10922;
+    m.data.angle_x_cdeg=m.data.angle_y_cdeg=m.data.angle_z_cdeg=-18000;
+    m.data.temperature_cC=-32768; m.data.battery_mV=65535; m.data.battery_valid=true;
+    cfg.device_id="12345678901234567890123";
+    CHECK(Modem_Component_SetReportMask(&m,15U) && Modem_Component_RequestStoredReport(&m));
+    Modem_Component_Process(&m); CHECK(m.runtime_op==MODEM_RUNTIME_REPORT && strlen(last_command)<APP_CFG_MODEM_TX_RING_SIZE);
+    CHECK(strstr(m.report_payload,"18446744073709551615"));
+    puts("PASS full-field maximum-size timestamp/recordId JSON fits backend command and UART queue");
+}
+/** @brief 真实AT引擎/后端取时，拒绝假成功且不破坏MQTT会话。 */
+static void testNetworkTime(void) {
+    ModemComponent m; bool success; uint64_t utc=123U; ModemConfig cfg={0};
+    cfg.product_id="test-product"; cfg.device_id="test-device";
+    clock_ms=0U; port_status=0U; input_size=0U; Modem_Component_Init(&m,&mp,&cfg); finishPlan(&m); m.cell_requested=false;
+#if MODEM_COMPONENT_BACKEND == MODEM_BACKEND_ML307C
+    { char const *bad[]={"OK\r\n","+UTC: \"-1\"\r\nOK\r\n","+UTC: \"1754463532.1\"\r\nOK\r\n",
+        "+UTC: \"1754463532000\"\r\nOK\r\n","+UTC: \"4294967296\"\r\nOK\r\n",
+        "+UTC: \"1754463532\"junk\r\nOK\r\n","+UTC: \"1754463532\"\r\n+UTC: \"1754463532\"\r\nOK\r\n","ERROR\r\n"}; unsigned i;
+      CHECK(Modem_Component_RequestTime(&m) && !Modem_Component_RequestTime(&m));
+      port_status=MODEM_PORT_BUSY; Modem_Component_Process(&m); CHECK(m.time_requested && m.runtime_op==MODEM_RUNTIME_NONE);
+      port_status=MODEM_PORT_OK; Modem_Component_Process(&m); CHECK(strcmp(last_command,"AT+UTC\r\n")==0);
+      feed("+UTC: \"175446"); Modem_Component_Process(&m); CHECK(!m.time_result_available);
+      clock_ms=20U; feed("3532\"\r\n"); Modem_Component_Process(&m); CHECK(!m.time_result_available);
+      feed("NOTOK\r\n"); Modem_Component_Process(&m); CHECK(!m.time_result_available);
+      clock_ms=100U; feed("OK\r\n"); Modem_Component_Process(&m);
+      clock_ms=150U; CHECK(Modem_Component_TakeTimeResult(&m,&success,&utc) && success && utc==1754463532130ULL);
+      CHECK(!Modem_Component_TakeTimeResult(&m,&success,&utc));
+      for(i=0U;i<sizeof(bad)/sizeof(bad[0]);++i) {
+          CHECK(Modem_Component_RequestTime(&m)); Modem_Component_Process(&m); feed(bad[i]); Modem_Component_Process(&m);
+          utc=123U; CHECK(Modem_Component_TakeTimeResult(&m,&success,&utc) && !success && utc==123U && Modem_Component_IsReady(&m));
+      }
+      CHECK(Modem_Component_RequestTime(&m)); Modem_Component_Process(&m); clock_ms+=MODEM_COMPONENT_TIMEOUT_MS;
+      Modem_Component_Process(&m); CHECK(Modem_Component_TakeTimeResult(&m,&success,&utc) && !success && Modem_Component_IsReady(&m));
+      port_status=MODEM_PORT_ERROR; CHECK(Modem_Component_RequestTime(&m)); Modem_Component_Process(&m);
+      CHECK(Modem_Component_TakeTimeResult(&m,&success,&utc) && !success && Modem_Component_IsReady(&m)); port_status=MODEM_PORT_OK;
+    }
+    puts("PASS actual UTC query: fragmented seconds, final OK, elapsed compensation, malformed/duplicate/range input and nonfatal failures");
+    { ModemClock c; unsigned before;
+      clock_ms=0U; rtc_sets=0U; rtc_valid=false; rtc_accept=true;
+      App_ModemClock_Init(&c); App_ModemClock_Process(&c,&m,clock_ms);
+      CHECK(c.status==MODEM_CLOCK_PENDING && m.time_requested);
+      Modem_Component_Process(&m); feed("+UTC: \"1754463532\"\r\nOK\r\n"); Modem_Component_Process(&m);
+      App_ModemClock_Process(&c,&m,clock_ms); CHECK(rtc_sets==1U && c.status==MODEM_CLOCK_PENDING);
+      App_ModemClock_Process(&c,&m,clock_ms); CHECK(c.status==MODEM_CLOCK_SUCCESS && !c.automatic);
+      clock_ms+=60000U; App_ModemClock_Process(&c,&m,clock_ms); CHECK(!m.time_requested && rtc_sets==1U);
+      CHECK(App_ModemClock_Request(&c,&m) && !App_ModemClock_Request(&c,&m));
+      Modem_Component_Process(&m); feed("+UTC: \"0\"\r\nOK\r\n"); Modem_Component_Process(&m);
+      App_ModemClock_Process(&c,&m,clock_ms); CHECK(c.status==MODEM_CLOCK_FAILED && rtc_sets==1U && rtc_valid);
+      CHECK(App_ModemClock_Request(&c,&m)); Modem_Component_Process(&m);
+      feed("+UTC: \"4102444800\"\r\nOK\r\n"); Modem_Component_Process(&m); App_ModemClock_Process(&c,&m,clock_ms);
+      CHECK(c.status==MODEM_CLOCK_FAILED && rtc_sets==1U);
+      rtc_accept=false; CHECK(App_ModemClock_Request(&c,&m)); Modem_Component_Process(&m);
+      feed("+UTC: \"1754463532\"\r\nOK\r\n"); Modem_Component_Process(&m); App_ModemClock_Process(&c,&m,clock_ms);
+      CHECK(c.status==MODEM_CLOCK_PENDING && rtc_sets==1U); clock_ms+=APP_CFG_RTC_SET_TIMEOUT_MS;
+      App_ModemClock_Process(&c,&m,clock_ms); CHECK(c.status==MODEM_CLOCK_FAILED && rtc_sets==1U); rtc_accept=true;
+      App_ModemClock_Init(&c); App_ModemClock_Process(&c,&m,clock_ms); Modem_Component_Process(&m);
+      feed("ERROR\r\n"); Modem_Component_Process(&m); App_ModemClock_Process(&c,&m,clock_ms);
+      CHECK(c.status==MODEM_CLOCK_FAILED && c.automatic); before=(unsigned)writes;
+      clock_ms+=APP_CFG_MODEM_TIME_RETRY_MS-1U; App_ModemClock_Process(&c,&m,clock_ms); CHECK(writes==before && !m.time_requested);
+      ++clock_ms; App_ModemClock_Process(&c,&m,clock_ms); CHECK(c.status==MODEM_CLOCK_PENDING && m.time_requested);
+      Modem_Component_Start(&m); App_ModemClock_Process(&c,&m,clock_ms); CHECK(c.status==MODEM_CLOCK_FAILED && rtc_sets==1U);
+    }
+    puts("PASS RTC orchestration: first-online auto, explicit retrigger, old-time preservation, range/busy/timeout and 30-second retry");
 #else
-    puts("workflow tests: 11 groups passed (MN316)");
+    CHECK(!Modem_Component_RequestTime(&m) && !Modem_Component_TakeTimeResult(&m,&success,&utc));
+    puts("PASS unsupported backend rejects UTC request without sending or changing runtime state");
+#endif
+}
+int main(void) {
+    testCycle(); testBle(); testUnifiedPeriod(); testReportMask(); testModem(); testSessionCheck(); testSubscribeSet(); testHistoryWorkflow();
+    testNetworkTime();
+#if (MODEM_COMPONENT_BACKEND == MODEM_BACKEND_ML307C)
+    puts("workflow tests: 17 groups passed (ML307C)");
+#else
+    puts("workflow tests: 15 groups passed (MN316)");
 #endif
     return 0;
 }

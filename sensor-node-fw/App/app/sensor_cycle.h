@@ -10,6 +10,9 @@
 #define SENSOR_TARGET_BLE   (2U)
 typedef struct {
     DrvSensorSample sensor;
+    uint64_t timestamp_ms; /* 本批启动时锁定，后续校时和重试不能改写。 */
+    bool time_valid;
+    uint16_t report_mask;
     uint16_t battery_mV;
     uint8_t targets;
     bool valid;
@@ -21,6 +24,8 @@ typedef struct {
     uint32_t started_ms;
     uint8_t pending;
     uint8_t count;
+    uint8_t requested_mode; /* 本批期间只记录目标，下一批前才改变驱动模式。 */
+    uint16_t requested_report_mask;
     bool active;
     bool done;
     bool sensor_pending;
@@ -29,6 +34,8 @@ typedef struct {
 } SensorCycle;
 /** @brief 清空作业；器件初始化由 AO 启动入口完成。 */
 void App_SensorCycle_Init(SensorCycle *cycle);
+/** @brief 设置期望模式；无效值拒绝，进行中的整批采样保持原模式。 */
+bool App_SensorCycle_SetMode(SensorCycle *cycle, uint8_t mode);
 /** @brief 合并云端/蓝牙请求；进行中的新鲜采样可同时服务两个来源。 */
 void App_SensorCycle_Request(SensorCycle *cycle, uint8_t targets);
 /** @brief 每 20ms 推进一步，初始化与器件恢复也持续推进。 */

@@ -645,6 +645,11 @@
               <FilePath>../App/app/app_register_command.c</FilePath>
             </File>
             <File>
+              <FileName>app_register_sync.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/app/app_register_sync.c</FilePath>
+            </File>
+            <File>
               <FileName>ble.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/app/ble.c</FilePath>
@@ -670,9 +675,29 @@
               <FilePath>../App/app/heartbeat.c</FilePath>
             </File>
             <File>
+              <FileName>history.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/app/history.c</FilePath>
+            </File>
+            <File>
+              <FileName>measurement_config.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/app/measurement_config.c</FilePath>
+            </File>
+            <File>
               <FileName>modem.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/app/modem.c</FilePath>
+            </File>
+            <File>
+              <FileName>modem_clock.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/app/modem_clock.c</FilePath>
+            </File>
+            <File>
+              <FileName>modem_history.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/app/modem_history.c</FilePath>
             </File>
             <File>
               <FileName>modem_report.c</FileName>
@@ -758,6 +783,26 @@
               <FileName>svc_frame.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/service/svc_frame.c</FilePath>
+            </File>
+            <File>
+              <FileName>svc_history.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/service/svc_history.c</FilePath>
+            </File>
+            <File>
+              <FileName>svc_history_record.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/service/svc_history_record.c</FilePath>
+            </File>
+            <File>
+              <FileName>svc_history_scan.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/service/svc_history_scan.c</FilePath>
+            </File>
+            <File>
+              <FileName>svc_history_write.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/service/svc_history_write.c</FilePath>
             </File>
             <File>
               <FileName>svc_log.c</FileName>
@@ -853,6 +898,11 @@
               <FileName>bsp_modem_uart.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/bsp/bsp_modem_uart.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_rtc.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/bsp/bsp_rtc.c</FilePath>
             </File>
             <File>
               <FileName>bsp_spi.c</FileName>

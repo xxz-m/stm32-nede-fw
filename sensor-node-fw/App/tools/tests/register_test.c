@@ -2,6 +2,7 @@
 #include "cloud_command.h"
 #include "store.h"
 #include "svc_frame.h"
+#include "svc_log.h"
 #include "modem_command.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,19 +11,34 @@
 #include "../../component/modem/modem_component.c"
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x); exit(1); } } while (0)
 static unsigned writes, basics, checks;
+static uint64_t rtc_ms=APP_CFG_TIME_MIN_MS,ack_id;
+static bool rtc_valid=true,rtc_accept=true;
+static unsigned rtc_sets,acks;
+static unsigned sync_requests;
+static bool sync_accept=true;
+bool Modem_RequestTimeSync(void) { if(!sync_accept) { return false; } ++sync_requests; return true; }
+void SVC_Log_Printf(svc_log_lvl_t level,char const *format,...) { (void)level; (void)format; }
+bool BSP_rtcNowMs(uint64_t *out) { *out=rtc_ms; return rtc_valid; }
+bool BSP_rtcSetMs(uint64_t value) { if(!rtc_accept) { return false; } rtc_ms=value; rtc_valid=true; ++rtc_sets; return true; }
+bool App_History_Acknowledge(uint64_t value) { ack_id=value; ++acks; return true; }
 static bool resolved = true, present = true;
 static svc_status_t writeStatus = SVC_OK;
 static char period[8] = "20", sn[24] = "NODE0001";
+static char mode[4] = "3", report_mask[4] = "15";
 static char uuid[40] = "CDAB0000-1234-5678-1234-56789ABCDEF0";
 char const *App_Store_Value(uint8_t id) {
-    return id == SVC_PARAM_TRANSINTVL ? period : id == SVC_PARAM_BLE_SN ? sn : uuid;
+    return id == SVC_PARAM_TRANSINTVL ? period : id == SVC_PARAM_BLE_SN ? sn :
+           id == SVC_PARAM_MEASUREMENT_MODE ? mode : id == SVC_PARAM_REPORT_MASK ? report_mask : uuid;
 }
 bool App_Store_ConfigResolved(void) { return resolved; }
 void App_Store_Info(AppStoreInfo *out) { memset(out,0,sizeof(*out)); out->resolved=resolved; out->present=present; }
 svc_status_t App_Store_SetName(char const *name, char const *value) {
-    CHECK(strcmp(name,"transintvl")==0);
+    char *target = strcmp(name,"transintvl")==0 ? period :
+                   strcmp(name,"measurement_mode")==0 ? mode :
+                   strcmp(name,"report_mask")==0 ? report_mask : NULL;
+    CHECK(target != NULL);
     if(writeStatus!=SVC_OK) { return writeStatus; }
-    strcpy(period,value); ++writes; return SVC_OK;
+    strcpy(target,value); ++writes; return SVC_OK;
 }
 bool App_Command_Dispatch(AppCommandRequest const *request, AppCommandResult *result) {
     CHECK(request->command.kind==SVC_AT_KIND_PING || request->command.kind==SVC_AT_KIND_REBOOT);
@@ -34,7 +50,7 @@ static void frame(char *out, char const *body) {
     while(*p) { crc^=(unsigned char)*p++; for(bit=0;bit<8;++bit) { crc=(crc>>1)^((crc&1U)?0xA001U:0U); } }
     sprintf(out,"%s,%02X%02X",body,crc&255U,crc>>8);
 }
-static AppRegisterSnapshot sample = {{2,-123,0},{-1000,1000,-1},2509,3700,true,true};
+static AppRegisterSnapshot sample = {.angle_cdeg={2,-123,0},.acc_mg={-1000,1000,-1},.temperature_cC=2509,.battery_mV=3700,.valid=true,.battery_valid=true};
 /** @brief 自动补请求CRC，但期望应答主体由测试显式给定。 */
 static void exchange(bool write, char const *body, char const *expected) {
     AppCommandRequest req={0}; AppCommandResult out; char want[192];
@@ -52,12 +68,20 @@ static void testMap(void) {
     sample.battery_valid=false; exchange(false,"14,12","14,XX,12,0000"); sample.battery_valid=true;
     sample.angle_cdeg[0]=65535; exchange(false,"10","10,XX"); sample.angle_cdeg[0]=2;
     exchange(true,"01,0000,01,0015,02,0005,03,0000,03,0010","01,OV,01,OV,02,OV,03,OV,03,OV");
-    exchange(true,"01,0001,01,0014,10,0001,FF,0001,02,0004,03,0001","01,00,01,00,10,RO,FF,XY,02,NP,03,NP");
+    exchange(true,"01,0001,01,0014,10,0001,FF,0001,02,0004,03,0001","01,00,01,00,10,RO,FF,XY,02,00,03,00");
+    exchange(false,"02,03","02,0004,03,0001");
+    exchange(true,"02,0002,02,0005,03,000C,03,0000","02,00,02,OV,03,00,03,OV");
+    exchange(false,"02,03","02,0002,03,000C");
     CHECK(strcmp(period,"20")==0);
     exchange(true,"01,00a5,01,00G5","01,IC,01,IC");
     present=false; exchange(true,"01,0005","01,SE"); present=true;
+    present=false; exchange(true,"02,0001,03,000F","02,SE,03,SE"); present=true;
     resolved=false; exchange(true,"01,0005","01,SE"); exchange(false,"01,40,50","01,XX,40,XX,50,XX"); resolved=true;
     writeStatus=SVC_ERR_STATE; exchange(true,"01,0005","01,SE"); writeStatus=SVC_OK;
+    writeStatus=SVC_ERR_STATE; exchange(true,"02,0001,03,000F","02,SE,03,SE"); writeStatus=SVC_OK;
+    exchange(false,"02,03","02,0002,03,000C");
+    strcpy(mode,"bad"); strcpy(report_mask,"16");
+    exchange(false,"02,03","02,0003,03,000F"); strcpy(mode,"3"); strcpy(report_mask,"15");
     exchange(false,"40,41,42,43,44,4B","40,4E4F,41,4445,42,3030,43,3031,44,0000,4B,0000");
     exchange(false,"50,51,52,53,54,55","50,3536,51,3738,52,3941,53,4243,54,4445,55,4630");
     strcpy(sn,"12345678901234567890123"); exchange(false,"4B","4B,3300"); strcpy(sn,"NODE0001");
@@ -141,9 +165,45 @@ static void testCloud(void) {
     CHECK(strcmp(result.raw,"+CME ERROR:2")==0 && writes==before+1);
     puts("PASS actual cloud mailbox, App execution, reply retention and command whitelist");
 }
+/** @brief 校时/确认四字必须同帧，坏CRC、半组、重复或混写不能改RTC或确认队列。 */
+static void testSync(void) {
+    uint64_t value=1791865200123ULL; char body[100],expected[100]; unsigned before=rtc_sets;
+    snprintf(body,sizeof(body),"04,%04X,05,%04X,06,%04X,07,%04X",(unsigned)(value>>48U)&65535U,(unsigned)(value>>32U)&65535U,(unsigned)(value>>16U)&65535U,(unsigned)value&65535U);
+    rtc_valid=false; exchange(false,"30,04","30,0000,04,XX");
+    exchange(true,body,"04,00,05,00,06,00,07,00"); CHECK(rtc_sets==before+1U && rtc_ms==value);
+    snprintf(expected,sizeof(expected),"04,%04X,05,%04X,06,%04X,07,%04X,30,0001",(unsigned)(value>>48U)&65535U,(unsigned)(value>>32U)&65535U,(unsigned)(value>>16U)&65535U,(unsigned)value&65535U);
+    exchange(false,"04,05,06,07,30",expected);
+    exchange(true,"07,0001","07,IC"); CHECK(rtc_ms==value && rtc_sets==before+1U);
+    exchange(true,"04,0000,04,0000,05,01A1,06,0000,07,0000","04,IC,04,IC,05,IC,06,IC,07,IC");
+    exchange(true,"04,0000,05,0000,06,0000,07,0000","04,OV,05,OV,06,OV,07,OV");
+    exchange(true,"04,0000,05,01A1,06,0000,07,0000,01,0005","04,IC,05,IC,06,IC,07,IC,01,00");
+    CHECK(rtc_sets==before+1U); rtc_accept=false;
+    exchange(true,body,"04,SE,05,SE,06,SE,07,SE"); rtc_accept=true;
+    sample.history_ready=true; sample.history_head=2U; sample.history_acked=1U;
+    exchange(true,"08,0000,09,0000,0A,0000,0B,0002","08,RO,09,RO,0A,RO,0B,RO"); CHECK(acks==0U && ack_id==0U);
+    exchange(true,"08,0000,09,0000,0A,0000,0B,0001","08,RO,09,RO,0A,RO,0B,RO"); CHECK(acks==0U);
+    exchange(true,"08,0000,09,0000,0A,0000,0B,0003","08,RO,09,RO,0A,RO,0B,RO"); CHECK(acks==0U);
+    exchange(true,"0B,0002","0B,IC"); CHECK(acks==0U);
+    exchange(false,"08,09,0A,0B","08,0000,09,0000,0A,0000,0B,0001");
+    puts("PASS atomic 64-bit time registers, time validity/range/busy, incomplete/mixed groups and read-only sent progress");
+}
 int main(void) {
     char out[64]; frame(out,"01,0005"); CHECK(strcmp(out,"01,0005,65FC")==0);
     frame(out,"01,00"); CHECK(strcmp(out,"01,00,BF25")==0);
-    testMap(); testFrames(); testJson(); testCloud();
-    printf("PASS register suite: 4 groups, %u mapped exchanges\n",checks); return 0;
+    testMap(); testFrames(); testJson(); testCloud(); testSync();
+    sample.time_sync_status=0U;
+    exchange(true,"0C,0001","0C,00"); CHECK(sync_requests==1U);
+    exchange(false,"0C","0C,0000");
+    sample.time_sync_status=1U; exchange(true,"0C,0001","0C,SE"); CHECK(sync_requests==1U);
+    exchange(false,"0C","0C,0001");
+    sample.time_sync_status=2U; exchange(true,"0C,0000","0C,OV"); CHECK(sync_requests==1U);
+    sync_accept=false; exchange(true,"0C,0001","0C,SE"); CHECK(sync_requests==1U);
+    { AppCommandRequest req={0}; AppCommandResult result;
+      req.source=APP_COMMAND_SOURCE_MODEM; req.command.kind=SVC_AT_KIND_REGISTER_WRITE;
+      strcpy(req.command.value,"0C,0001,0000"); CHECK(App_Register_Dispatch(&req,&sample,&result));
+      CHECK(strcmp(result.raw,"+CME ERROR:6")==0 && sync_requests==1U);
+      req.source=APP_COMMAND_SOURCE_SERIAL; frame(req.command.value,"0C,0001");
+      CHECK(App_Register_Dispatch(&req,&sample,&result) && strstr(result.raw,"0C,NP") && sync_requests==1U); }
+    puts("PASS network-time trigger register: queued-only response, status/busy/range, bad CRC and source restriction");
+    printf("PASS register suite: 6 groups, %u mapped exchanges\n",checks); return 0;
 }

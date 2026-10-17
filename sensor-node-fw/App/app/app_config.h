@@ -69,6 +69,7 @@
 #define APP_CFG_REGISTER_REQUEST_SIZE   (53U)
 #define APP_CFG_REGISTER_RESPONSE_SIZE  (133U)
 #define APP_CFG_REGISTER_REPORT_MASK    (0x000FU)
+#define APP_CFG_REGISTER_REPORT_MASK_VALID (0x000FU) /* 协议低四位有效；默认值与允许范围分开。 */
 #define APP_CFG_REGISTER_UUID_PREFIX    "CDAB0000-1234-5678-1234-"
 
 /* PB15 外部硬件上拉按键：按下低有效，消抖后请求一次 4G 上报。 */
@@ -122,6 +123,24 @@
 #define APP_CFG_CONFIG_IDENTITY_SIZE      (0x4000UL)
 #define APP_CFG_CONFIG_CHECKPOINT_OFFSET  (0xC000UL)
 #define APP_CFG_CONFIG_CHECKPOINT_SIZE    (0x4000UL)
+/* 云端校时/离线队列：UTC毫秒，整组4个16位寄存器写入；LSE晶振已由用户确认。 */
+#define APP_CFG_RTC_PRESCALER             (32767UL)
+#define APP_CFG_RTC_VALID_MAGIC           (0x5243U)
+#define APP_CFG_TIME_MIN_MS               (1704067200000ULL) /* 2024-01-01 UTC */
+#define APP_CFG_TIME_MAX_MS               (4102444800000ULL) /* 2100-01-01 UTC，不含 */
+#define APP_CFG_MODEM_TIME_AUTO_ENABLE    (APP_CFG_MODEM_BACKEND == APP_CFG_MODEM_BACKEND_ML307C)
+#define APP_CFG_MODEM_TIME_RETRY_MS       (30000UL)
+#define APP_CFG_RTC_SET_TIMEOUT_MS        (1000UL)
+#define APP_CFG_HISTORY_RECORD_SIZE       (128U)
+#define APP_CFG_HISTORY_CHECKPOINT_SIZE   (64U)
+#define APP_CFG_HISTORY_PENDING_DEPTH     (4U)
+#define APP_CFG_HISTORY_REPLAY_MS         (60000UL)
+#define APP_CFG_HISTORY_RETRY_MS          (1000UL)
+#ifndef APP_CFG_HISTORY_SECTORS
+#define APP_CFG_HISTORY_SECTORS           (APP_CFG_STORAGE_DATA_SIZE / APP_CFG_FLASH_SECTOR_SIZE)
+#endif
+#define APP_CFG_HISTORY_SLOTS             (APP_CFG_FLASH_SECTOR_SIZE / APP_CFG_HISTORY_RECORD_SIZE)
+#define APP_CFG_HISTORY_ACK_SLOTS         (APP_CFG_CONFIG_CHECKPOINT_SIZE / APP_CFG_HISTORY_CHECKPOINT_SIZE)
 
 /* 参数存储（W25Q32JV；保留旧 EEPROM 驱动的配置，当前不接入它） -------------*/
 /* 1=启用 W25Q32 配置日志；0=只保留默认值与 RAM 影子，不进行 Flash 作业。
@@ -385,7 +404,7 @@
 #define APP_CFG_MODEM_TX_RING_SIZE             (1024U)
 
 /*! 协议容量；命令缓冲要能放下 MN316 的十六进制负载，故约为负载的两倍。 */
-#define APP_CFG_MODEM_COMMAND_SIZE             (768U)
+#define APP_CFG_MODEM_COMMAND_SIZE             (1024U) /* 时间戳/recordId扩展后仍容纳MN316完整HEX发布命令。 */
 #define APP_CFG_MODEM_RESPONSE_SIZE            (512U)
 #define APP_CFG_MODEM_PAYLOAD_SIZE             (384U)
 #define APP_CFG_MODEM_URC_SIZE                 (512U)

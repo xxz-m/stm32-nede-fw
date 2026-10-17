@@ -31,8 +31,8 @@
 
 /*--------------------------------------------------------------- 物理量标度 */
 /*! 倾角标度：0.01°（例如 1234 表示 12.34°）。
-*  NOTE (类型与实现)：输出类型为 int32_t，但当前原始值按 uint16_t 换算；
-*  下列范围宏不参与当前驱动裁剪，也不代表已验证负角度转换。 */
+*  NOTE (类型与实现)：原始值按16位补码符号扩展，再换算；
+*  下列范围宏不参与驱动裁剪，只表示 Mode 3/4 的范围。 */
 #define DRV_SENSOR_ANGLE_CDEG_MIN   (-1000)   /* Mode 3/4 量程 ±10.00° */
 #define DRV_SENSOR_ANGLE_CDEG_MAX   ( 1000)
 
@@ -67,6 +67,13 @@ typedef struct {
 * @return 当前实现固定返回 DRV_OK；不代表已识别器件
 */
 drv_status_t DRV_Sensor_Init(void);
+
+/** @brief 受理运行时模式1～4；忙或未就绪返回BUSY，调用方稍后重试。
+ * 只在无未收取作业/SPI帧时重新走非阻塞初始化，不丢弃任何在途事务。
+ * DRV_OK 表示模式已选定；仍须等 IsReady 后才能采样。 */
+drv_status_t DRV_Sensor_SetMode(uint8_t mode);
+/** @brief 读取当前初始化/采样所用模式；只在采样 AO 上下文访问。 */
+uint8_t DRV_Sensor_Mode(void);
 
 /*! 器件是否已完成上电时序（SW Reset → 3 ms → 设模式 → 使能角度 → 自检）。
 *  @return true = 自检通过、可以取样。 */

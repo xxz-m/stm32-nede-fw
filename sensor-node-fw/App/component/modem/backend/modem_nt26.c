@@ -493,7 +493,8 @@ ModemBackend const Modem_Nt26_Backend = {
     (bool (*)(ModemComponent *))0,
     /* NOTE (会话健康通知未实现)：NT26 的 MQTT 会话类 URC 未在本工程上板核对过。 */
     (ModemSessionNotice (*)(char const *))0,
-    (int32_t (*)(char const *))0
+    (int32_t (*)(char const *))0,
+    0, 0 /* 未登记本后端UTC查询。 */
 };
 
 #endif /* MODEM_COMPONENT_BACKEND == MODEM_BACKEND_NT26 */

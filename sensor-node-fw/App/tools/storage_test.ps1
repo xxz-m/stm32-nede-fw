@@ -17,7 +17,8 @@ try {
                  'App\service\svc_storage.c','App\service\svc_param.c','App\service\svc_frame.c',
                  'App\service\svc_config_record.c','App\service\svc_config_journal.c',
                  'App\service\svc_config_scan.c','App\service\svc_config_save.c',
-                 'App\app\store.c','App\app\store_params.c','App\app\store_scan.c') |
+                 'App\app\store.c','App\app\store_params.c','App\app\store_scan.c',
+                 'App\app\measurement_config.c') |
                ForEach-Object { Join-Path $projectRoot $_ }
     $testExe = Join-Path $workDir 'storage_test.exe'
     $arguments = @('-std=c11','-O2','-Wall','-Wextra','-Werror','-static') +

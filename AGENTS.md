@@ -51,14 +51,18 @@ E:\stm32\sensor-node-fw\
 │   ├── Drivers\                     STM32F1 HAL + CMSIS（厂商层）
 │   ├── App\                         ★ 自研代码，按分层建目录，CubeMX 不会动
 │   │   ├── app\        App 应用层：app.c（装配点 App_start）· command_dispatch.*（统一命令执行）· app_signals.h（信号分段）· app_prio.h（优先级）· node.*（控制台/AT 通道）· sensor.*（采样 AO）· sensor_cycle.*（请求批采样）· ble_runtime.*（广播窗口与BLE采样周期）· ble.*（AO_Ble）· modem.*（AO_Modem）· modem_report.*（独立业务上报请求）· store.*（AO_Store，掉电参数存储）
+│   │   │                measurement_config.*（模式与上传选择）· app_register_sync.*（校时触发/发送进度寄存器）· history.*（Store历史事件）· modem_history.*（先存后发、成功自动移除与补传）· modem_clock.*（模组UTC与RTC校准）
 │   │   ├── app_command\ 可移植命令模型：app_command.h（来源、SvcAtCmd、关联 ID、统一结果）
 │   │   ├── service\    Service 服务层：svc_filter.*（中值/滑动平均）· svc_frame.*（CRC-16/组帧/解析）· svc_at.*（AT 解析）· svc_log.*（异步日志）· svc_param.*（参数记录编解码）
+│   │   │                svc_history*（历史记录编解码、增量恢复、确认日志与回收）
 │   │   ├── driver\     Driver 器件驱动层：drv_types.h（层公共状态码）· drv_scl3300.*（SCL3300-D01 三轴倾角仪，SPI/PA4/非阻塞）· drv_battery.*（PC0/PC1 电池分压采样）· drv_button.*（按键消抖，不含业务事件）· drv_at24c04.*（AT24C04 非阻塞驱动）· drv_storage/drv_w25q32.*（SPI NOR 参数存储）
 │   │   ├── component\  可移植通信组件：业务核心 + 可替换芯片后端，禁止依赖 HAL/QP/RTOS
 │   │   │                ble\（VG6328）与 modem\（ML307C/NT26/MN316 + 增量 AT 引擎）
 │   │   ├── bsp\        BSP 板级支持层：bsp.*（QP 钩子、时钟节拍）· bsp_uart.*（USART1 + 异步日志）· bsp_ble_uart.*（BLE 端口，实例由 APP_CFG_BLE_UART_ID 决定，当前 USART2）· bsp_modem_uart.*（4G 端口，实例由 APP_CFG_MODEM_UART_ID 决定，当前 USART3）· bsp_i2c.*（I2C1 非阻塞主机，参数存储用；I2C 中断使能与 IRQ 入口在本文件，不在 .ioc）
 │   │   │                bsp_gpio.*（PB15 按键输入；不包含消抖或业务）
+│   │   │                bsp_rtc.*（LSE与RTC非阻塞同步、UTC毫秒读写）
 │   │   └── tools\      工程与验证脚本（apply_qp_to_keil.ps1、smoke_build.ps1、at_smoke.ps1、battery_test.ps1、button_test.ps1）
+│   │                    history_test.ps1（历史切电恢复、RTC模型及Store事件链）
 │   ├── ThirdParty\     第三方库（<库名>/{inc,src,LICENSE,README.md}，见其 README.md）
 │   ├── Qpc\            QP/C 6.9.1 源码 + QV 端口（见其 README.md）
 │   ├── MDK-ARM\        Keil 工程（.uvprojx / .uvoptx / project.uvmpw）

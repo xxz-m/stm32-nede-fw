@@ -7,6 +7,7 @@
 #include "svc_param.h"
 
 #include <string.h>
+#include <stdio.h>
 
 /*--------------------------------------------------------------------------*/
 /* 参数表：AT 名 / 容量 / 编译期默认值                                     */
@@ -33,7 +34,10 @@ static ParamDesc const l_desc[SVC_PARAM_COUNT] = {
     { "batch",   SVC_PARAM_BLE_BATCH_CAP,   APP_CFG_BLE_BATCH_CODE   },
     /* 业务参数：周期上报间隔（分钟）。AT 形态是 `AT+TRANSINTVL?` / `AT+TRANSINTVL=<1..20>`，
      * 由命令层按 app_config.h 的 APP_CFG_MODEM_TRANS_INTERVAL_MIN/MAX 做范围校验。 */
-    { "transintvl", SVC_PARAM_TRANSINTVL_CAP, APP_CFG_MODEM_TRANS_INTERVAL_DEFAULT_TEXT }
+    { "transintvl", SVC_PARAM_TRANSINTVL_CAP, APP_CFG_MODEM_TRANS_INTERVAL_DEFAULT_TEXT },
+    /* 数值默认值由 SetDefaults 从唯一配置宏生成，避免数字与文本两份定义不一致。 */
+    { "measurement_mode", SVC_PARAM_MEASUREMENT_MODE_CAP, "" },
+    { "report_mask", SVC_PARAM_REPORT_MASK_CAP, "" }
 };
 
 /* 编译期自检（负数组长度 = 编译报错）：
@@ -100,6 +104,10 @@ void SVC_Param_SetDefaults(SvcParam *me) {
         copyCapped(me->value[i], SVC_PARAM_VALUE_MAX, l_desc[i].fallback);
     }
     me->config_version = 0U;
+    (void)snprintf(me->value[SVC_PARAM_MEASUREMENT_MODE], SVC_PARAM_VALUE_MAX,
+                   "%u", (unsigned)APP_CFG_SCL3300_MODE);
+    (void)snprintf(me->value[SVC_PARAM_REPORT_MASK], SVC_PARAM_VALUE_MAX,
+                   "%u", (unsigned)APP_CFG_REGISTER_REPORT_MASK);
     me->slot_seq = 0U;
     me->from_media = false;
     me->dirty = false;
@@ -156,6 +164,14 @@ svc_status_t SVC_Param_SetValue(SvcParam *me, uint8_t id, char const *text) {
     }
 
     n = strlen(text);
+    /* 新数值字段在所有写入口统一校验，防止串口参数入口绕过寄存器范围限制。 */
+    if (id == SVC_PARAM_MEASUREMENT_MODE || id == SVC_PARAM_REPORT_MASK) {
+        uint32_t value;
+        uint32_t max = id == SVC_PARAM_MEASUREMENT_MODE ? 4U : 15U;
+        if (!SVC_Param_TextToU32(text, &value) || value < 1U || value > max) {
+            return SVC_ERR_RANGE;
+        }
+    }
     if ((n == 0U) || (n >= (size_t)l_desc[id].cap) ||
         (n >= (size_t)SVC_PARAM_VALUE_MAX)) {
         return SVC_ERR_RANGE;   /* 空串与超长都拒绝，避免写出「看起来成功」的假值 */

@@ -2,9 +2,19 @@
 title: 可移植通信组件规范
 status: 进行中
 owner: 待填
-updated: 2026-10-15
+updated: 2026-10-17
 ---
 # 可移植通信组件规范
+
+2026-10-17网络取时：新增可选后端time_build/time_parse钩子；ML307C按本地度云系列手册第62页执行AT+UTC，Unix整数秒转毫秒，必须等独立最终OK。RequestTime/TakeTimeResult异步接口不依赖RTC/BSP/QP；失败不会触发MQTT重连或覆盖调用方时间输出，接收后经过的本地毫秒计入结果。App的modem_clock负责首次上线/平台0C写1触发、范围检查与BSP校准；不支持此钩子的MN316/NT26拒绝请求。验证 `powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/workflow_test.ps1 -Backend ML307C`（17组）及 `-Backend MN316`（15组），覆盖分段UTC、最终OK、坏值/重复、非致命超时、RTC忙/旧时保留/首次30秒重试；L1结果与L5遗留见 [[08-改动日志]] #147。
+
+## 加速度上报与类别选择（2026-10-17）
+
+`ModemMeasurements.acc_mg[3]` 由App复制同批测量，组包输出 `acc_x/acc_y/acc_z` 整数mg（1000mg=1g）。`Modem_Component_SetReportMask(me,mask)` 注入1～15类别：bit0信号/位置、bit1加速度、bit2倾角、bit3温度/电池；初始化默认全选，0和保留位非零拒绝并保留原选择。未选字段省略，已选但无有效电压/位置/小区值也省略。接口只影响下一条新报文，已经冻结的发布和失败重试保持原JSON；组件仍只依赖标准C和Port，不访问Store/QP。
+
+验证：`powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/workflow_test.ps1 -Backend ML307C`，旧后端用 `-Backend MN316`；检查15种组合、仅加速度报文、负值/单位、非法掩码无副作用和重试期间改配置的冻结语义。实际结果见 [[08-改动日志]] #145、#146。
+
+2026-10-17：`ModemMeasurements.timestamp_ms/record_id` 由App注入持久历史快照。`Modem_Component_RequestStoredReport()` 在受理时立即冻结JSON：外层为deviceId、数字timestamp、十进制字符串recordId和properties，不查询当前CSQ覆盖历史；发布成功通知App，由App自动投递Store完成事件、持久推进后移除记录；组件自身不访问Flash。App恢复组件当前测量与选择，避免补传污染下一批网络快照。旧通用RequestReport在未注入timestamp时保留原外壳；本工程生产路径统一先持久化再调用StoredReport。最大字段/u64序号用例检查后将命令缓冲扩大至1024字节，ML307C普通发送和MN316 HEX发送均通过真实后端构造检查。上述命令分别通过15/14组，按用户确认不要求平台业务ACK；08～0B改为只读的本地发送完成进度，当前回归结果见#149。
 
 `App/component/` 保存可跨 MCU、内核和具体通信芯片复用的通信能力。组件核心只能依赖标准 C 和自身 `port` 接口，禁止包含 HAL、CMSIS、QP、RTOS 头文件，禁止使用全局可变状态和动态内存。平台状态全部由调用者传入的实例与 `context` 持有。
 

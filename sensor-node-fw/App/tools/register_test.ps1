@@ -17,8 +17,8 @@ try {
                  (Join-Path $projectRoot 'App\component\modem\backend'),
                  (Join-Path $projectRoot 'App\component\ble'))
     $include += Join-Path $projectRoot 'App\app_command'
-    $sources = @('App\app\app_register.c', 'App\app\app_register_command.c',
-                 'App\app\cloud_command.c', 'App\app\report_period.c',
+    $sources = @('App\app\app_register.c', 'App\app\app_register_command.c', 'App\app\app_register_sync.c',
+                 'App\app\cloud_command.c', 'App\app\report_period.c', 'App\app\measurement_config.c',
                  'App\service\svc_register.c', 'App\service\svc_frame.c',
                  'App\service\svc_param.c', 'App\service\svc_at.c',
                  'App\component\modem\modem_command.c', 'App\component\modem\modem_at.c',

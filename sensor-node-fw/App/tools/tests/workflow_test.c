@@ -235,6 +235,7 @@ static void captureModemTrace(void *ctx, char const *text) {
     }
 }
 static ModemPort mp={NULL,writeModem,testReadPort,tickPort,captureModemTrace};
+#if (MODEM_COMPONENT_BACKEND == MODEM_BACKEND_MN316)
 static void testModem(void) {
     ModemComponent m; ModemConfig cfg={0}; char saved[MODEM_COMPONENT_PAYLOAD_MAX];
     char command[MODEM_COMPONENT_COMMAND_MAX]; char const *result; bool success;
@@ -325,6 +326,118 @@ static void testSessionCheck(void) {
     CHECK(m.state==MODEM_COMPONENT_FAILED && !m.session_check);
     puts("PASS online session health: LOST rebuilds, RISK re-checks AT+MQTTSTAT and rebuilds when not 5");
 }
+#elif (MODEM_COMPONENT_BACKEND == MODEM_BACKEND_ML307C)
+/** @brief 建立可测试的 ML307C 在线实例，外部串口由测试替身提供。 */
+static void readyMl307c(ModemComponent *m) {
+    static ModemConfig const cfg={"broker.test",1883U,"test-product","test-device",
+                                  "test-user","test-pass",300U,1200U};
+    clock_ms=0; port_status=0; input_size=writes=0; report_diags=0;
+    Modem_Component_Init(m,&mp,&cfg); finishPlan(m); m->cell_requested=false;
+}
+/** @brief 验证度云计划、真实报告冻结/重试、下行邮箱与新 JSON 回复。 */
+static void testModem(void) {
+    ModemComponent m; ModemBackend const *b=Modem_Backend_Get();
+    unsigned i; bool success, sub=false, reset=false;
+    char expected[MODEM_COMPONENT_TOKEN_MAX], saved[MODEM_COMPONENT_PAYLOAD_MAX];
+    char line[MODEM_COMPONENT_URC_MAX]; char const *result;
+    struct ModemCommandRequest request;
+    readyMl307c(&m);
+    CHECK(b->plan_count==17U && APP_CFG_MODEM_UART_BAUD==115200U);
+    CHECK(APP_CFG_MODEM_POWER_CYCLE_ENABLE==0U);
+    for(i=0;i<b->plan_count;++i) {
+        CHECK(b->plan[i].tolerate==NULL && b->plan[i].post_success_delay_ms==0U);
+        if(b->plan[i].op==MODEM_OP_TOPIC_SUB) {
+            m.topic_cursor=0U;
+            CHECK(b->build(&m,(uint8_t)i,expected,sizeof(expected)));
+            CHECK(strstr(m.command,"AT+MQTTSUB=1,") && strstr(m.command,"/command\",1"));
+            CHECK(strcmp(expected,"+MQTTSUB:")==0); sub=true;
+        }
+        if(b->plan[i].op==MODEM_OP_CHANNEL_OPEN) {
+            CHECK(b->build(&m,(uint8_t)i,expected,sizeof(expected)));
+            CHECK(strcmp(m.command,"AT+RESET")==0); reset=true;
+        }
+    }
+    CHECK(sub && reset);
+    puts("PASS ML307C 17-step DTU plan, command subscription, UART, and soft activation");
+    CHECK(!m.report_requested);
+    m.data.temperature_cC=2509; m.data.battery_valid=true; m.data.battery_mV=3670;
+    Modem_Component_RequestReport(&m); Modem_Component_Process(&m);
+    CHECK(m.runtime_op==MODEM_RUNTIME_SIGNAL && strstr(last_command,"AT+CSQ"));
+    feed("+CSQ:15,99\r\nOK\r\n"); Modem_Component_Process(&m);
+    CHECK(m.data.signal_quality==15); Modem_Component_Process(&m);
+    CHECK(m.runtime_op==MODEM_RUNTIME_REPORT && strstr(last_command,"AT+SENDR=\"1["));
+    strcpy(saved,m.report_payload);
+    CHECK(strstr(saved,"\"deviceId\":\"test-device\"") && strstr(saved,"\"battery_voltage\":3.670"));
+    feed("OK\r\n"); Modem_Component_Process(&m);
+    CHECK(Modem_Component_TakeReportResult(&m,&success)==NULL);
+    feed("+SENDR:-1\r\nOK\r\n"); Modem_Component_Process(&m);
+    CHECK(Modem_Component_TakeReportResult(&m,&success)==NULL);
+    clock_ms+=MODEM_COMPONENT_TIMEOUT_MS; Modem_Component_Process(&m);
+    result=Modem_Component_TakeReportResult(&m,&success);
+    CHECK(result && !success && strcmp(result,saved)==0 && m.report_requested);
+    m.data.temperature_cC=9900;
+    clock_ms+=MODEM_COMPONENT_UPLINK_RETRY_MS; Modem_Component_Process(&m);
+    CHECK(m.runtime_op==MODEM_RUNTIME_REPORT && strcmp(saved,m.report_payload)==0);
+    feed("+SENDR:0\r\nOK\r\n"); Modem_Component_Process(&m);
+    result=Modem_Component_TakeReportResult(&m,&success);
+    CHECK(result && success && strcmp(result,saved)==0 && !m.report_requested);
+    puts("PASS ML307C frozen JSON retry; plain OK and negative SENDR cannot report success");
+    snprintf(line,sizeof(line),"+RECV,2,\"%s\",{\"id\":\"foreign-channel\",\"command\":\"AT\"}\r\n",
+             m.topic[MODEM_TOPIC_COMMAND].name);
+    feed(line); while(input_size!=0U) { Modem_Component_Process(&m); }
+    CHECK(!Modem_Component_TakeCommand(&m,&request) && !m.reply_pending);
+    snprintf(line,sizeof(line),"+RECV,1,\"%s\",{\"id\":\"cmd-ml307\",\"command\":\"AT\"}\r\n",
+             m.topic[MODEM_TOPIC_COMMAND].name);
+    feed(line);
+    /* 模拟分片 RX：单次 Process 最多读取配置预算，长主题和 JSON 需要多拍。 */
+    while(input_size!=0U) { Modem_Component_Process(&m); }
+    CHECK(Modem_Component_TakeCommand(&m,&request));
+    CHECK(strcmp(request.id,"cmd-ml307")==0 && strcmp(request.command,"AT")==0);
+    Modem_Component_CompleteCommand(&m,request.id,request.command,"OK\r\n");
+    Modem_Component_Process(&m);
+    CHECK(m.runtime_op==MODEM_RUNTIME_REPLY && strstr(last_command,"AT+SENDR="));
+    CHECK(strstr(m.reply_payload,"\"id\":\"cmd-ml307\"") && strstr(m.reply_payload,"OK\\r\\n"));
+    feed("+SENDR:0\r\nOK\r\n"); Modem_Component_Process(&m);
+    CHECK(!m.reply_pending);
+    puts("PASS ML307C RECV command mailbox and current JSON reply routed by SENDR");
+    Modem_Component_RequestReport(&m); Modem_Component_Process(&m);
+    feed("ERROR\r\n"); Modem_Component_Process(&m);
+    CHECK(m.data.signal_quality==99);
+    puts("PASS ML307C failed CSQ replaces stale signal with unknown 99");
+}
+/** @brief 验证定期复核、重启/网络通知及通道状态校验。 */
+static void testSessionCheck(void) {
+    ModemComponent m;
+    readyMl307c(&m);
+    Modem_Component_RequestSessionCheck(&m); Modem_Component_Process(&m);
+    CHECK(m.runtime_op==MODEM_RUNTIME_STATE && strstr(last_command,"AT+DTUSTATE=1"));
+    feed("+DTUSTATE:1,1\r\nOK\r\n"); Modem_Component_Process(&m);
+    CHECK(m.state==MODEM_COMPONENT_READY && !m.session_check);
+    feed("+NET: \"ERROR\"\r\n"); Modem_Component_Process(&m);
+    CHECK(m.runtime_op==MODEM_RUNTIME_STATE);
+    feed("+DTUSTATE:1,0\r\nOK\r\n"); Modem_Component_Process(&m);
+    CHECK(m.state==MODEM_COMPONENT_FAILED);
+    readyMl307c(&m); Modem_Component_RequestSessionCheck(&m); Modem_Component_Process(&m);
+    feed("+DTUSTATE:2,1\r\nOK\r\n"); Modem_Component_Process(&m);
+    CHECK(m.state==MODEM_COMPONENT_FAILED);
+    readyMl307c(&m); Modem_Component_RequestSessionCheck(&m); Modem_Component_Process(&m);
+    feed("+DTUSTATE:1,-1\r\nOK\r\n"); Modem_Component_Process(&m);
+    CHECK(m.state==MODEM_COMPONENT_FAILED);
+    readyMl307c(&m);
+    feed("+MQTT-CONNECT:2,\"broker.test\",1883\r\n"); Modem_Component_Process(&m);
+    CHECK(!m.session_check && m.runtime_op==MODEM_RUNTIME_NONE);
+    feed("+MQTT-CONNECT:1,\"broker.test\",1883\r\n"); Modem_Component_Process(&m);
+    CHECK(m.runtime_op==MODEM_RUNTIME_STATE);
+    clock_ms+=MODEM_COMPONENT_TIMEOUT_MS; Modem_Component_Process(&m);
+    CHECK(m.state==MODEM_COMPONENT_FAILED);
+    readyMl307c(&m); feed("+VERSION: \"ML307C-GC-RTU-2.1.40\"\r\n"); Modem_Component_Process(&m);
+    CHECK(m.state==MODEM_COMPONENT_FAILED);
+    Modem_Component_RequestSessionCheck(&m); CHECK(!m.session_check);
+    puts("PASS ML307C session poll, NET/version notices, channel isolation, and query timeout");
+}
+#else
+#error "workflow_test supports MN316 or ML307C"
+#endif
 /** @brief 订阅集合：`command` 必须在；开了「只订 command」开关时其余下行主题不分配订阅序号。
  *  对应 2026-10-14 的用户决定（现场订到第 2 条就被 broker 掐断，见改动日志 `#138`）。 */
 static void testSubscribeSet(void) {
@@ -350,4 +463,12 @@ static void testSubscribeSet(void) {
     puts("PASS command topic is subscribed (command-only switch is off)");
 #endif
 }
-int main(void) { testCycle(); testBle(); testUnifiedPeriod(); testModem(); testSessionCheck(); testSubscribeSet(); puts("workflow tests: 11 groups passed"); return 0; }
+int main(void) {
+    testCycle(); testBle(); testUnifiedPeriod(); testModem(); testSessionCheck(); testSubscribeSet();
+#if (MODEM_COMPONENT_BACKEND == MODEM_BACKEND_ML307C)
+    puts("workflow tests: 12 groups passed (ML307C)");
+#else
+    puts("workflow tests: 11 groups passed (MN316)");
+#endif
+    return 0;
+}

@@ -399,13 +399,21 @@ static void feedLine(ModemComponent *me, char const *line, uint32_t now) {
     size_t length = strlen(line);
 
     /* NOTE (临时诊断，2026-09-27)：把模组**发来**的 `+MQTT*` 行原样打进日志。
+     *   2026-10-15 补启动、SIM 与省电通知：配置回到默认时需要区分模组重启与唤醒；
+     *   必须在 AT 匹配与空闲丢弃之前记录，避免通知只偶尔出现在失败应答摘要里。
      *   为什么必须这么做：本函数对认不出的行是**静默丢弃**的（下面 `at.phase != WAITING`
      *   就直接 return），所以「串口没有下行迹象」既可能是消息没到模组，也可能是到了但
      *   通知名称与 `backend->urc_starts` 不匹配。不打出原始行就无法区分这两种情况。
      *   本函数只处理入方向，因此不会把出站命令里的凭据带进日志。
      *   开关见 `APP_CFG_MODEM_TRACE_URC`，确认完应改回 0。 */
 #if (MODEM_COMPONENT_TRACE_URC_ENABLE != 0U)
-    if (strstr(line, "+MQTT") != (char const *)0) {
+    if ((strstr(line, "+MQTT") != (char const *)0) ||
+        (strncmp(line, "+MODULE_READY:", 14U) == 0) ||
+        (strncmp(line, "^SIMST:", 7U) == 0) ||
+        (strncmp(line, "+POWERDOWN", 10U) == 0) ||
+        (strncmp(line, "+VERSION:", 9U) == 0) ||
+        (strncmp(line, "+NET:", 5U) == 0) ||
+        (strncmp(line, "+RESET", 6U) == 0)) {
         MODEM_TRACE(me, line);
     }
 #endif
@@ -1501,10 +1509,11 @@ static void startRuntime(ModemComponent *me, ModemRuntimeOp op, uint32_t now) {
         }
         case MODEM_RUNTIME_STATE: {
             /* 会话复核（2026-10-14）：复用计划里的 MQTT_STATE 步——命令文本与期望标记
-             * 都从后端来，核心不硬编码任何 AT 文本。 */
+             * 都从后端来，核心不硬编码任何 AT 文本；DTU 后端复用 CHANNEL_STATE。 */
             uint8_t step;
             for (step = 0U; step < backend->plan_count; ++step) {
-                if (backend->plan[step].op == MODEM_OP_MQTT_STATE) { break; }
+                if ((backend->plan[step].op == MODEM_OP_MQTT_STATE) ||
+                    (backend->plan[step].op == MODEM_OP_CHANNEL_STATE)) { break; }
             }
             if ((step == backend->plan_count) ||
                 (backend->mqtt_state == (int32_t (*)(char const *))0) ||
@@ -1673,12 +1682,12 @@ static void finishRuntime(ModemComponent *me, ModemAtResult result) {
             me->location_requested = false;
             break;
         case MODEM_RUNTIME_STATE: {
-            /* 会话复核结论（2026-10-14）：只看模组报的会话状态值，**5 = 已连接**才算可用。
+            /* 会话复核结论：后端归一化状态为 5 才算可用；度云通道原始状态 1 映射为 5。
              * NOTE (为什么不用 apply())：apply() 对状态 5 还要求「模组里的 host/port/clientId
              *   与当前身份一致」才置 session_reused，而那是连接**前**读回的比对；会话刚被我们
              *   重建过（模组里原本是 `(null)`）时它必然为 false，会把握手成功的会话反复判死。
-             *   3/4/6/7（连接中）、0/1/2（未连接）与解析失败一律按不可用处理 → 判链路失效 →
-             *   AO 整条重建，重建路径含 DISC/DEL/CFG/OPEN 与**全部主题的重新订阅**。 */
+             *   其余状态与解析失败一律按不可用处理，由 AO 重新执行后端连接计划及主题配置；
+             *   MN316 走 DISC/DEL/CFG/OPEN，度云走持久配置与 AT+RESET。 */
             int32_t const state = backend->mqtt_state(me->response);
 
             me->session_check = false;
@@ -1863,6 +1872,14 @@ void Modem_Component_RequestReport(ModemComponent *me) {
 
 void Modem_Component_RequestSignal(ModemComponent *me) {
     if (me != (ModemComponent *)0) { me->signal_requested = true; }
+}
+/** @brief 仅置复核请求，查询仍由非阻塞运行期调度执行。 */
+void Modem_Component_RequestSessionCheck(ModemComponent *me) {
+    ModemBackend const *backend = Modem_Backend_Get();
+    if ((me != (ModemComponent *)0) && (me->state == MODEM_COMPONENT_READY) &&
+        (backend->mqtt_state != (int32_t (*)(char const *))0)) {
+        me->session_check = true;
+    }
 }
 char const *Modem_Component_TakeReportResult(ModemComponent *me, bool *success) {
     if (!me->report_result_available || success == (bool *)0) { return (char const *)0; }

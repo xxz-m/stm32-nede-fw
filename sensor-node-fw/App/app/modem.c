@@ -56,6 +56,7 @@ typedef struct {
     uint32_t signalRevision; /* 信号查询完成序号，用事件通知蓝牙最新 CSQ。 */
     uint32_t reportTicks;    /* 距离下次周期上报的 Process 计数 */
     uint32_t cellTicks;      /* 距离下次查小区信息的 Process 计数 */
+    uint32_t sessionTicks;   /* 距离下次连接状态复核的 Process 计数 */
     uint16_t retryTicks;     /* 失败后距重连的 Process 计数     */
     uint16_t powerOffTicks;  /* 断电重启：已断电的 Process 计数 */
     uint8_t startupTicks;    /* 上电等待模组启动的 Process 计数 */
@@ -108,6 +109,7 @@ static QState active(Modem * const me, QEvt const * const e);
  * 参数 `transintvl`（1~20 分钟，掉电保存在 EEPROM，可用 `AT+TRANSINTVL=<n>` 在线修改），
  * 因此原 `MODEM_REPORT_TICKS` 宏已由下面的 `reportIntervalTicks()` 取代。 */
 #define MODEM_CELL_TICKS    MODEM_PERIOD_TICKS(APP_CFG_MODEM_CELL_REFRESH_PERIOD_S * 1000U)
+#define MODEM_SESSION_TICKS MODEM_PERIOD_TICKS(APP_CFG_MODEM_SESSION_CHECK_PERIOD_S * 1000U)
 /*! 断电重启的断电时长（Process 周期数）；上电后的等待复用"等模组启动"那一段。 */
 #define MODEM_POWER_OFF_TICKS \
     MODEM_PERIOD_TICKS(APP_CFG_MODEM_POWER_OFF_MS)
@@ -236,6 +238,7 @@ static void connect(Modem *me) {
     me->component.data.cell_id[0] = '\0';
     me->component.data.location_valid = false;
     me->cellTicks = 0U;
+    me->sessionTicks = 0U;
     me->retryTicks = 0U;
     me->failureLogged = false;
     me->readyLogged = false;
@@ -355,10 +358,11 @@ static QState active(Modem * const me, QEvt const * const e) {
                     }
 #else
                     else {
-                        /* 没有电源控制脚时退而求其次：清零计数、继续重试，永不放弃。 */
+                        /* NOTE (2026-10-15 用户确认)：保持供电并继续 AT 重连；
+                         * 下面立即发起的连接计为新一组第 1 次，避免从 0 开始多试一次。 */
                         LOG_W("modem: %u attempts failed, retrying from scratch",
                               (unsigned)APP_CFG_MODEM_CONNECT_ATTEMPTS);
-                        me->attempts = 0U;
+                        me->attempts = 1U;
                         connect(me);
                     }
 #endif
@@ -383,6 +387,12 @@ static QState active(Modem * const me, QEvt const * const e) {
                 }
             }
             me->component.sample_interval_min = reportIntervalMin();
+#if (APP_CFG_MODEM_SESSION_CHECK_PERIOD_S != 0U)
+            if (++me->sessionTicks >= MODEM_SESSION_TICKS) {
+                me->sessionTicks = 0U;
+                Modem_Component_RequestSessionCheck(&me->component);
+            }
+#endif
             App_ModemReport_TrySend(&me->manualReport, &me->component, me->measurementValid);
             if (++me->cellTicks >= MODEM_CELL_TICKS) {
                 me->cellTicks = 0U;
@@ -466,6 +476,7 @@ void Modem_ctor(void) {
                                APP_CFG_MODEM_KEEP_ALIVE_S, APP_CFG_MODEM_REPORT_PERIOD_S};
     me->reportTicks = 0U;
     me->cellTicks = 0U;
+    me->sessionTicks = 0U;
     me->retryTicks = 0U;
     me->powerOffTicks = 0U;
     me->startupTicks = 0U;

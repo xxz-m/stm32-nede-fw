@@ -62,25 +62,25 @@
 *   预算 CHANNEL_TIMEOUT_MS = 60 s 足够）。 */
 static ModemStep const kMl307cPlan[] = {
     /* op                     mode                  timeout                            retry                             budget                              attempts */
-    {MODEM_OP_PROBE,          MODEM_STEP_REPEAT,    MODEM_COMPONENT_PROBE_TIMEOUT_MS,  MODEM_COMPONENT_AT_RETRY_MS,      MODEM_COMPONENT_PROBE_BUDGET_MS,    MODEM_COMPONENT_PROBE_ATTEMPTS},
-    {MODEM_OP_ECHO_OFF,       MODEM_STEP_OPTIONAL,  MODEM_COMPONENT_TIMEOUT_MS,        MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U},
-    {MODEM_OP_SIM,            MODEM_STEP_REPEAT,    MODEM_COMPONENT_TIMEOUT_MS,        MODEM_COMPONENT_POLL_INTERVAL_MS, MODEM_COMPONENT_SIM_WAIT_MS,        1U},
-    {MODEM_OP_IDENTITY,       MODEM_STEP_OPTIONAL,  MODEM_COMPONENT_TIMEOUT_MS,        MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U},
-    {MODEM_OP_SIGNAL,         MODEM_STEP_OPTIONAL,  MODEM_COMPONENT_TIMEOUT_MS,        MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U},
-    {MODEM_OP_REGISTRATION,   MODEM_STEP_REPEAT,    MODEM_COMPONENT_TIMEOUT_MS,        MODEM_COMPONENT_REG_POLL_MS,      MODEM_COMPONENT_REG_TIMEOUT_MS,     1U},
-    {MODEM_OP_ATTACHED,       MODEM_STEP_REPEAT,    MODEM_COMPONENT_TIMEOUT_MS,        MODEM_COMPONENT_POLL_INTERVAL_MS, MODEM_COMPONENT_ATTACH_TIMEOUT_MS,  1U},
-    {MODEM_OP_TASK,           MODEM_STEP_ONCE,      MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U},
+    {MODEM_OP_PROBE,          MODEM_STEP_REPEAT,    MODEM_COMPONENT_PROBE_TIMEOUT_MS,  MODEM_COMPONENT_AT_RETRY_MS,      MODEM_COMPONENT_PROBE_BUDGET_MS,    MODEM_COMPONENT_PROBE_ATTEMPTS, (char const *)0, 0U},
+    {MODEM_OP_ECHO_OFF,       MODEM_STEP_OPTIONAL,  MODEM_COMPONENT_TIMEOUT_MS,        MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U, (char const *)0, 0U},
+    {MODEM_OP_SIM,            MODEM_STEP_REPEAT,    MODEM_COMPONENT_TIMEOUT_MS,        MODEM_COMPONENT_POLL_INTERVAL_MS, MODEM_COMPONENT_SIM_WAIT_MS,        1U, (char const *)0, 0U},
+    {MODEM_OP_IDENTITY,       MODEM_STEP_OPTIONAL,  MODEM_COMPONENT_TIMEOUT_MS,        MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U, (char const *)0, 0U},
+    {MODEM_OP_SIGNAL,         MODEM_STEP_OPTIONAL,  MODEM_COMPONENT_TIMEOUT_MS,        MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U, (char const *)0, 0U},
+    {MODEM_OP_REGISTRATION,   MODEM_STEP_REPEAT,    MODEM_COMPONENT_TIMEOUT_MS,        MODEM_COMPONENT_REG_POLL_MS,      MODEM_COMPONENT_REG_TIMEOUT_MS,     1U, (char const *)0, 0U},
+    {MODEM_OP_ATTACHED,       MODEM_STEP_REPEAT,    MODEM_COMPONENT_TIMEOUT_MS,        MODEM_COMPONENT_POLL_INTERVAL_MS, MODEM_COMPONENT_ATTACH_TIMEOUT_MS,  1U, (char const *)0, 0U},
+    {MODEM_OP_TASK,           MODEM_STEP_ONCE,      MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U, (char const *)0, 0U},
     /* NOTE (顺序，2026-09-19 修正)：SERVER 必须先于 PLATFORM。2026-09-17 实机跑通的序列
      * 与厂默认值的存储顺序都是 AT+MQTT(服务器) → AT+MQTTPLATFORM，原表把两步写反了。 */
-    {MODEM_OP_SERVER,         MODEM_STEP_ONCE,      MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U},
-    {MODEM_OP_PLATFORM,       MODEM_STEP_ONCE,      MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U},
-    {MODEM_OP_AUTH,           MODEM_STEP_ONCE,      MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U},
-    {MODEM_OP_MSGHEAD,        MODEM_STEP_ONCE,      MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U},
-    {MODEM_OP_ROUTE_DOWN,     MODEM_STEP_ONCE,      MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U},
-    {MODEM_OP_TOPIC_SUB,      MODEM_STEP_TOPIC,     MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U},
-    {MODEM_OP_TOPIC_PUB,      MODEM_STEP_TOPIC,     MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U},
-    {MODEM_OP_CHANNEL_OPEN,   MODEM_STEP_ONCE,      MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U},
-    {MODEM_OP_CHANNEL_STATE,  MODEM_STEP_REPEAT,    MODEM_COMPONENT_TIMEOUT_MS,        MODEM_COMPONENT_POLL_INTERVAL_MS, MODEM_COMPONENT_CHANNEL_TIMEOUT_MS,  1U}
+    {MODEM_OP_SERVER,         MODEM_STEP_ONCE,      MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U, (char const *)0, 0U},
+    {MODEM_OP_PLATFORM,       MODEM_STEP_ONCE,      MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U, (char const *)0, 0U},
+    {MODEM_OP_AUTH,           MODEM_STEP_ONCE,      MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U, (char const *)0, 0U},
+    {MODEM_OP_MSGHEAD,        MODEM_STEP_ONCE,      MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U, (char const *)0, 0U},
+    {MODEM_OP_ROUTE_DOWN,     MODEM_STEP_ONCE,      MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U, (char const *)0, 0U},
+    {MODEM_OP_TOPIC_SUB,      MODEM_STEP_TOPIC,     MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U, (char const *)0, 0U},
+    {MODEM_OP_TOPIC_PUB,      MODEM_STEP_TOPIC,     MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U, (char const *)0, 0U},
+    {MODEM_OP_CHANNEL_OPEN,   MODEM_STEP_ONCE,      MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U, (char const *)0, 0U},
+    {MODEM_OP_CHANNEL_STATE,  MODEM_STEP_REPEAT,    MODEM_COMPONENT_TIMEOUT_MS,        MODEM_COMPONENT_POLL_INTERVAL_MS, MODEM_COMPONENT_CHANNEL_TIMEOUT_MS,  1U, (char const *)0, 0U}
 };
 
 /*--------------------------------------------------------------- 小工具 */
@@ -434,6 +434,7 @@ static bool ml307cUrcExtract(ModemComponent *me, char const *text, size_t length
     char const *payloadStart;
     size_t topicLength;
     size_t payloadLength;
+    int32_t channel = 0;
     char topicText[MODEM_COMPONENT_TOPIC_MAX];
     uint8_t index;
 
@@ -442,6 +443,11 @@ static bool ml307cUrcExtract(ModemComponent *me, char const *text, size_t length
         return false;
     }
     cursor += sizeof(marker) - 1U;
+    /* 本业务只使用通道 1，其他 DTU 通道即使主题相同也不得执行命令。 */
+    if (!ModemAt_NextInt(&cursor, &channel) ||
+        (channel != (int32_t)ML307C_CHANNEL) || (*cursor != ',')) {
+        return false;
+    }
     payloadStart = strchr(cursor, ',');
     if (payloadStart == (char const *)0) {
         return false;
@@ -598,6 +604,43 @@ static bool ml307cLocationApply(ModemComponent *me) {
     return true;
 }
 
+/** @brief 识别已核对的度云网络/启动通知，只影响在线期健康复核。 */
+static ModemSessionNotice ml307cSessionNotice(char const *line) {
+    if (strncmp(line, "+VERSION:", 9U) == 0) {
+        return MODEM_SESSION_LOST;
+    }
+    if ((strncmp(line, "+NET:", 5U) == 0) &&
+        (strstr(line, "\"ERROR\"") != (char const *)0)) {
+        return MODEM_SESSION_RISK;
+    }
+    if (strncmp(line, "+MQTT-CONNECT:", 14U) == 0) {
+        char const *cursor = line + 14U;
+        int32_t channel = 0;
+        if (ModemAt_NextInt(&cursor, &channel) && (channel == (int32_t)ML307C_CHANNEL)) {
+            return MODEM_SESSION_RISK;
+        }
+    }
+    return MODEM_SESSION_NONE;
+}
+
+/** @brief 将本通道 DTUSTATE 归一化为公共健康状态：5 在线、2 离线、-1 无效。 */
+static int32_t ml307cMqttState(char const *response) {
+    char const *cursor = afterMarker(response, "+DTUSTATE:");
+    int channel = 0;
+    int state = 0;
+    int used = 0;
+    /* NOTE (严格解析)：通用 NextInt 会跳过负号，不能把错误状态 -1 误当成在线 1。 */
+    if ((cursor == (char const *)0) ||
+        (sscanf(cursor, " %d , %d%n", &channel, &state, &used) != 2) ||
+        (channel != (int)ML307C_CHANNEL)) {
+        return -1;
+    }
+    cursor += used;
+    while ((*cursor == ' ') || (*cursor == '\t')) { ++cursor; }
+    if ((*cursor != '\0') && (*cursor != '\r') && (*cursor != '\n')) { return -1; }
+    return (state == 1) ? 5 : ((state == 0) ? 2 : -1);
+}
+
 /** ML307C 后端实现表。 */
 ModemBackend const Modem_Ml307c_Backend = {
     "ML307C",
@@ -614,10 +657,8 @@ ModemBackend const Modem_Ml307c_Backend = {
     ml307cCellApply,
     ml307cLocationBuild,
     ml307cLocationApply,
-    /* NOTE (会话健康通知未实现)：ML307C 的 MQTT 会话类 URC 未在本工程上板核对过，
-     * 留空即表示不启用该机制（核心只在钩子非空时才做在线期复核）。 */
-    (ModemSessionNotice (*)(char const *))0,
-    (int32_t (*)(char const *))0
+    ml307cSessionNotice,
+    ml307cMqttState
 };
 
 #endif /* MODEM_COMPONENT_BACKEND == MODEM_BACKEND_ML307C */

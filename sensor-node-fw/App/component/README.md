@@ -2,11 +2,17 @@
 title: 可移植通信组件规范
 status: 进行中
 owner: 待填
-updated: 2026-10-14
+updated: 2026-10-15
 ---
 # 可移植通信组件规范
 
 `App/component/` 保存可跨 MCU、内核和具体通信芯片复用的通信能力。组件核心只能依赖标准 C 和自身 `port` 接口，禁止包含 HAL、CMSIS、QP、RTOS 头文件，禁止使用全局可变状态和动态内存。平台状态全部由调用者传入的实例与 `context` 持有。
+
+## 当前 4G 后端（2026-10-15）
+
+默认度云 ML307C-DTU（用户确认此前成品板），USART3 115200；历史 MN316 参考保留。连接计划 17 步，AT+RESET 软件复位生效；自动断电禁用。会话查询复用 CHANNEL_STATE，后端 DTUSTATE 通道 1 的 1/0 映射为公共 5/2，负值、其他通道与无效结果拒绝。App 每 60 s 请求复核；NET ERROR 或本通道 MQTT-CONNECT 通知触发风险复核，在线期 VERSION 表示启动后旧会话失效。RECV 也校验通道 1，原 JSON 业务协议保持。
+
+主机验证：`powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/workflow_test.ps1 -Backend ML307C`，旧后端回归用 `-Backend MN316`。还需 Keil L1 与新板 L5；原 DTU 持久主题和实际 keepalive 需读回，不能把本工程的 MN316 保活宏当成 ML307C 配置已生效。
 
 ## BLE 分层
 
@@ -287,7 +293,7 @@ component/modem/
 | `MODEM_STEP_REPEAT` | 失败后按 `retry_ms` 重发，直到尝试次数与 `budget_ms` 都用尽 |
 | `MODEM_STEP_TOPIC` | 按 `topic_cursor` 逐条下发主题，没有更多主题时自动推进整步 |
 
-MN316 在清理 MQTT 客户端之前先发送 `AT+MQTTSTAT?`，并按手册（MQTT 用户手册 §2.3）的取值分三档：状态 5 = 已连接，说明 MCU 虽然重启但模组云会话仍在，核心跳过 `MQTTDISC` / `MQTTDEL` / `MQTTCFG` / `MQTTOPEN` 直接进入主题处理；状态 3/4/6/7 = 发 Connect 等 ack / 正在重连 / 建 TCP 中 / TCP 已建立，属于**连接正在路上**，只按 `APP_CFG_MODEM_MQTT_STATE_POLL_MS` 重问而不打断，等满 `APP_CFG_MODEM_MQTT_STATE_TIMEOUT_MS` 仍未到 5 才按未连接继续；状态 0/1/2 = 明确未连接，直接走重建。重建路径中，`AT+MQTTCFG` 成功后不会立即发送 `AT+MQTTOPEN`：先用 `APP_CFG_MODEM_MQTT_OPEN_SETTLE_MS` 做非阻塞稳定等待；若收到 `+MQTTOPEN:FAIL`，再按 `APP_CFG_MODEM_MQTT_OPEN_RETRY_MS` 退避，最多尝试 `APP_CFG_MODEM_MQTT_OPEN_ATTEMPTS` 次。重试用尽后仍交给 AO 的整套重连与断电恢复流程，不把失败误判成 `READY`。
+MN316 在清理 MQTT 客户端之前先发送 `AT+MQTTSTAT?`，并按手册（MQTT 用户手册 §2.3）的取值分三档：状态 5 = 已连接，说明 MCU 虽然重启但模组云会话仍在，核心跳过 `MQTTDISC` / `MQTTDEL` / `MQTTCFG` / `MQTTOPEN` 直接进入主题处理；状态 3/4/6/7 = 发 Connect 等 ack / 正在重连 / 建 TCP 中 / TCP 已建立，属于**连接正在路上**，只按 `APP_CFG_MODEM_MQTT_STATE_POLL_MS` 重问而不打断，等满 `APP_CFG_MODEM_MQTT_STATE_TIMEOUT_MS` 仍未到 5 才按未连接继续；状态 0/1/2 = 明确未连接，直接走重建。重建路径中，`AT+MQTTCFG` 成功后不会立即发送 `AT+MQTTOPEN`：先用 `APP_CFG_MODEM_MQTT_OPEN_SETTLE_MS` 做非阻塞稳定等待；若收到 `+MQTTOPEN:FAIL`，再按 `APP_CFG_MODEM_MQTT_OPEN_RETRY_MS` 退避，最多尝试 `APP_CFG_MODEM_MQTT_OPEN_ATTEMPTS` 次。重试用尽后仍交给 AO 的持续 AT 重连流程，保持模组供电，不把失败误判成 `READY`。
 
 `AT+MQTTDEL` 的 `+CME ERROR:8002` 在手册（AT 命令用户手册 §11.1，第 132 页）里的定义是「操作不允许，通常为状态机不符合」——是可等待的瞬时状态，因此计划表把它声明成 `MODEM_STEP_OPTIONAL_REPEAT`：按 `APP_CFG_MODEM_MQTT_TEARDOWN_RETRY_MS` 重试 3 次，用尽后继续下一步而不是判整条连接失败。相邻两条 AT 之间另有 `APP_CFG_MODEM_AT_GAP_MS` 的最小间隔，对应手册「只有前一个 AT 命令执行完毕，才能执行下一个 AT 命令」的要求。
 
@@ -307,7 +313,7 @@ MN316 在清理 MQTT 客户端之前先发送 `AT+MQTTSTAT?`，并按手册（MQ
 - **为什么复核不沿用 `remote_cfg_matches`**：那个比对是连接**前**用 `AT+MQTTCFG?` 读回的，会话刚由我们重建过（模组里原本是 `(null)`）时必然为 false，拿它判在线会话会把好会话反复判死。
 - ML307C / NT26 的这两个钩子留空：它们的会话类 URC 尚未上板核对，核心在钩子为空时**不发查询、不做判断**（推荐里说明这是有意保守）。
 
-配套的配置改动：`APP_CFG_MODEM_KEEP_ALIVE_S` 由 60 s 提到 **300 s**。keepalive 小于上报周期（出厂默认 20 min）时，两次上报之间全靠模组 ping 保活，而 NB-IoT 上频繁 ping 最脆弱；提到 300 s 后数据报文自己即可保活，broker 容忍度也从 90 s 提到 7.5 min。
+配套的配置改动：`APP_CFG_MODEM_KEEP_ALIVE_S` 由 60 s 提到 **300 s**。keepalive 小于上报周期（出厂默认 20 min）时，两次上报之间全靠模组 ping 保活，而 NB-IoT 上频繁 ping 最脆弱；300 s 仍小于最长 20 min 上报周期，空窗仍依靠模组 ping；该宏只由 MN316 后端写入，ML307C 当前沿用 DTU 配置。
 
 ### 订阅集合：只订 `command`（2026-10-14，`#139`）
 
@@ -611,16 +617,18 @@ modem: link failed reason=2 step=18 rx=726 tx_ovf=0 uart_err=0
 
 ### 链路自愈（2026-09-20 新增）
 
-三层手段，从轻到重，**全部非阻塞**（只写串口或引脚电平，靠 `Process()` 的期限推进）：
+启动诊断（2026-10-15）：`APP_CFG_MODEM_TRACE_URC` 同时记录入站 `+MODULE_READY:`、`^SIMST:`、`+POWERDOWN` 通知，记录点位于 AT 匹配之前，覆盖命令在途与空闲；仅增加日志，不改变连接计划或电源动作。含义和 L5 判读见 [[06-协议格式#启动与运行输出]]，实际验证见 [[08-改动日志]] `#142`。
+
+自动恢复**全部非阻塞且保持模组供电**，由 `Process()` 的期限推进 AT 操作。2026-10-15 用户确认取消旧版断电兜底，`APP_CFG_MODEM_POWER_CYCLE_ENABLE` 固定为 0：
 
 | 层 | 触发条件 | 动作 | 位置 |
 |---|---|---|---|
 | 1 上行重试 | `READY` 下一条上行发布失败 | 退避 `UPLINK_RETRY_MS` 重发，最多 `UPLINK_RETRY` 次；用尽才转 `FAILED` | `modem_component.c` 的 `finishRuntime()` |
 | 2 射频软复位 | 注册 / 附着步预算耗尽 | 分两阶段：`AT+CFUN=0` → 3 s → `AT+CFUN=1` + `AT+COPS=0`，再给一个完整注册预算 | 后端 `recover()`（现只有 `mn316Recover()`；用 `me->recover_phase` 记阶段） |
-| 3 断电重启 | AO 用完 `APP_CFG_MODEM_CONNECT_ATTEMPTS` 次连接 | `MN316_EN`(PB9) 拉低 `APP_CFG_MODEM_POWER_OFF_MS` 再拉高，重装串口接收，从第 1 次重新计 | `App/app/modem.c`（AO）+ `BSP_modemPowerSet()` |
+| 3 持续 AT 重连 | AO 用完 `APP_CFG_MODEM_CONNECT_ATTEMPTS` 次连接 | 保持供电，重新计算尝试次数，按 `APP_CFG_MODEM_RECONNECT_PERIOD_S` 继续 AT 连接计划 | `App/app/modem.c`（AO） |
 
-> [!important] 为什么三层都要有
-> 2026-09-20 实机实测：链路正常跑 **20 分钟**后一条周期上报被模组回错（`reason=3`），模组随即掉网并停在 `+CEREG:2,0,,,`（**未注册、而且不搜网**）长达十分钟；旧实现只有「失败 → 重连」一条路，3 次尝试用完就**永久沉默**，只能人工上电。层 1 消除「一次抖动就重连」，层 2 让模组不必断电就能回来，层 3 是它彻底卡死时的兜底。
+> [!important] 历史问题与当前恢复边界
+> 2026-09-20 实机实测：链路正常跑 **20 分钟**后一条周期上报被模组回错（`reason=3`），模组随即掉网并停在 `+CEREG:2,0,,,`（**未注册、而且不搜网**）长达十分钟；旧实现只有「失败 → 重连」一条路，3 次尝试用完就**永久沉默**，只能人工上电。当前保留上行重试、射频 AT 恢复与持续 AT 重连；用户已禁止通过断电或 MCU 自动重启兜底，若模组仍无法恢复需保留日志继续定位。
 >
 > 另外注意：**层 1 的重试次数是"重试"不是"尝试"**——`UPLINK_RETRY = 3` 表示一条上行最多发 4 次（1 次首发 + 3 次重试）。运行期失败现在会打 `runtime fail cmd="…" rx="…" reason=…`，这是定位这类问题的第一手证据（原先只打一行 `cloud link failed`，模组的错误码全丢）。
 
@@ -647,7 +655,7 @@ UART RX ISR 只把字节放进接收环形缓冲；TX ISR 只推进发送队列�
 
 ### 当前 STM32 接线
 
-`AO_Modem` 是 QP 适配者：以 `APP_CFG_MODEM_PROCESS_PERIOD_MS`（20 ms）时间事件推进组件，通过动态事件接收 `AO_Sensor` 的不可变采样快照，在线后按配置周期置上报与小区刷新请求。BSP 在 `APP_CFG_MODEM_UART_ID` 指定的那一路串口（**当前 USART3 = PB10/PB11**，2026-09-20 与 BLE 对调）上提供单生产者/单消费者 RX 环形缓冲和中断 TX 队列（`BSP_modemUartInit(port, id)/SetSink/RxComplete/TxComplete/Error`），并在初始化时拉高 `MN316_EN`(PB9) 给模组上电（`NB_RESET`/PB8 按用户决定保持悬空）。模组不存在、SIM 未就绪或通道起不来时，组件进入 `FAILED`，`AO_Modem` 只记录一次诊断日志并按配置重连；**连接次数用尽后由 AO 给模组断电重启**（`BSP_modemPowerSet(false/true)`，见上一节的第 3 层），不再永久沉默，不影响其他 AO。`APP_CFG_MODEM_ENABLE=0` 时组件与 BSP 都不参与编译，事件池、sink 注册与 AO 装配一并消失（**2026-09-20 起为 1，模组 MN316，AT 口 9600**）。
+`AO_Modem` 是 QP 适配者：以 `APP_CFG_MODEM_PROCESS_PERIOD_MS`（20 ms）时间事件推进组件，通过动态事件接收 `AO_Sensor` 的不可变采样快照，在线后按配置周期置上报与小区刷新请求。BSP 在 `APP_CFG_MODEM_UART_ID` 指定的那一路串口（**当前 USART3 = PB10/PB11**，2026-09-20 与 BLE 对调）上提供单生产者/单消费者 RX 环形缓冲和中断 TX 队列（`BSP_modemUartInit(port, id)/SetSink/RxComplete/TxComplete/Error`），并在初始化时拉高 `MN316_EN`(PB9) 给模组上电（`NB_RESET`/PB8 按用户决定保持悬空）。模组不存在、SIM 未就绪或通道起不来时，组件进入 `FAILED`，`AO_Modem` 只记录一次诊断日志并按配置重连；**连接次数用尽后保持供电，重新计数并继续 AT 重连**（见上一节的第 3 层），不再永久沉默，不影响其他 AO。`APP_CFG_MODEM_ENABLE=0` 时组件与 BSP 都不参与编译，事件池、sink 注册与 AO 装配一并消失（**2026-09-20 起为 1，模组 MN316，AT 口 9600**）。
 
 ## 验证
 

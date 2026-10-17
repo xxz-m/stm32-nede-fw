@@ -1,5 +1,8 @@
 ﻿<# 主机验证真实采样调度、蓝牙窗口与 MQTT 发布状态机；不代替 L1/L5。 #>
-param([string]$Gcc = 'D:\Qt\Tools\mingw1310_64\bin\gcc.exe')
+param(
+    [string]$Gcc = 'D:\Qt\Tools\mingw1310_64\bin\gcc.exe',
+    [ValidateSet('Current', 'MN316', 'ML307C')][string]$Backend = 'Current'
+)
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath $Gcc)) { throw '请用 -Gcc 指定主机 MinGW gcc.exe' }
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -29,6 +32,9 @@ try {
     $testExe = Join-Path $taskWorkDir 'workflow_test.exe'
     $arguments = @('-std=c11','-O2','-Wall','-Wextra','-Werror','-static') +
                  @($include | ForEach-Object { '-I' + $_ }) + $sources + @('-o', $testExe)
+    # 编译期选择后端，验证共用组件时不改工作区配置文件。
+    if ($Backend -eq 'MN316') { $arguments += '-DAPP_CFG_MODEM_BACKEND=1' }
+    if ($Backend -eq 'ML307C') { $arguments += '-DAPP_CFG_MODEM_BACKEND=3' }
     & $Gcc @arguments
     if ($LASTEXITCODE -ne 0) { throw '主机测试编译失败' }
     & $testExe

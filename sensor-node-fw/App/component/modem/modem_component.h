@@ -112,9 +112,9 @@ typedef enum {
     MODEM_RUNTIME_CELL,     /* 查一次小区信息   */
     MODEM_RUNTIME_LOCATION, /* 查一次基站定位（后端不支持则不发命令） */
     MODEM_RUNTIME_SIGNAL,   /* 上报前刷新 CSQ，复用后端连接计划。 */
-    /*! 会话复核：查一次 `AT+MQTTSTAT?`（复用后端计划里的 MQTT_STATE 步）。
+    /*! 会话复核：复用后端计划里的 MQTT_STATE 或 CHANNEL_STATE 查询。
      *  NOTE (2026-10-14)：在线期收到会话风险通知（如 `+MQTTTO:5` / `+CME ERROR:8002`）
-     *  时先查状态：状态 5 且模组配置与当前身份一致才算会话可用，否则判链路失效并
+     *  时先查状态：后端归一化状态为 5 才算会话可用，否则判链路失效并
      *  **重建会话（含重新订阅全部主题）**。 */
     MODEM_RUNTIME_STATE
 } ModemRuntimeOp;
@@ -241,6 +241,8 @@ void Modem_Component_RequestReport(ModemComponent *);
 
 /** @brief 请求刷新信号；离线由调用者等待在线后再请求。 */
 void Modem_Component_RequestSignal(ModemComponent *);
+/** @brief 在线时请求一次连接状态复核；后端无状态钩子时忽略，不等待串口。 */
+void Modem_Component_RequestSessionCheck(ModemComponent *);
 /** @brief 取一次发布终态，返回实际尝试的 JSON；失败也可消费，指针只短期有效。 */
 char const *Modem_Component_TakeReportResult(ModemComponent *, bool *success);
 

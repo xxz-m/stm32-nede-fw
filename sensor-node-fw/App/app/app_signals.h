@@ -48,6 +48,12 @@ enum AppSignals {
     SYS_HISTORY_HEAD_REQUEST_SIG,           /* Modem -> Store：请求队首事件。 */
     SYS_HISTORY_HEAD_SIG,                   /* Store -> Modem：不可变队首快照。 */
     SYS_MODEM_TIME_SYNC_SIG,                 /* 云端寄存器 -> Modem：查询模组UTC并校准RTC。 */
+    SYS_POWER_PREPARE_SIG,                 /* System请求各AO准备睡眠。 */
+    SYS_POWER_VOTE_SIG,                    /* AO向System回报准备序号/期限。 */
+    SYS_POWER_ACTIVITY_SIG,                /* 新业务撤销本轮准备。 */
+    SYS_POWER_RESUME_SIG,                  /* 唤醒/取消后恢复按需推进。 */
+    SYS_POWER_WAKE_SIG,                    /* BSP记录的RTC/按键唤醒通知。 */
+    SYS_POWER_RESUMED_SIG,                 /* AO已消费恢复事件，System释放单份在途标记。 */
     GLOBAL_SIG_END = GLOBAL_SIG_BASE + 32,
 
     /* ---------- AO_Node 段 32..63 ---------- */
@@ -78,12 +84,13 @@ enum AppSignals {
     MODEM_PROCESS_SIG = MODEM_SIG_BASE,
     MODEM_RX_SIG,
     MODEM_MEASUREMENT_SIG,
+    MODEM_PERIOD_SIG,                      /* 正常周期的单次截止事件。 */
     MODEM_SIG_END = MODEM_SIG_BASE + 32,
 
     /* ---------- AO_Store 段 192..223 ---------- */
     STORE_SIG_BASE = MODEM_SIG_END,
     STORE_TICK_SIG = STORE_SIG_BASE,   /* 10 ms 周期：推进写周期等待与扫描 */
-    STORE_BUS_SIG,                     /* I2C 中断：一次总线传输结束        */
+    STORE_BUS_SIG,                     /* SPI DMA / I2C：一次传输完成通知  */
     STORE_CMD_SIG,                     /* 有新请求：参数被改 / 请求扫描     */
     STORE_SIG_END = STORE_SIG_BASE + 32,
 

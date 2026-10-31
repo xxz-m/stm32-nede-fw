@@ -11,4 +11,10 @@ void BSP_rtcProcess(void);
 bool BSP_rtcNowMs(uint64_t *milliseconds);
 /** @brief 受理UTC毫秒校准；硬件忙或时间越界时拒绝，不覆盖原有效时间。 */
 bool BSP_rtcSetMs(uint64_t milliseconds);
+/** @brief 不要求UTC有效，读取RTC原始相对毫秒；校时/同步期间拒绝。 */
+bool BSP_rtcRelativeMs(uint64_t *milliseconds);
+/** @brief 按相对延时设置单次RTC闹钟，提前不足2秒唤醒；非阻塞写入。 */
+bool BSP_rtcWakeArm(uint32_t delay_ms);
+bool BSP_rtcWakeReady(void);
+void BSP_rtcWakeCancel(void);
 #endif

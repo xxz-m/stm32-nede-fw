@@ -1,6 +1,11 @@
 ﻿/* Service 层：统一分区检查，当前 4 MiB NOR；内核无关，不依赖 HAL/QP。 */
 #include "svc_storage.h"
 #include "app_config.h"
+/** @brief 逻辑作业不忙时推进电源尾包，避免不同服务之间重复推进活动IO。 */
+void SVC_Storage_IdleProcess(bool idle) {
+    DRV_Storage_SetIdle(idle);
+    if(DRV_Storage_State()!=DRV_STORAGE_BUSY) { DRV_Storage_Process(); }
+}
 static SvcStorageRegion const l_regions[] = {
     { APP_CFG_STORAGE_CONFIG_BASE, APP_CFG_STORAGE_CONFIG_SIZE, true },
     { APP_CFG_STORAGE_DATA_BASE, APP_CFG_STORAGE_DATA_SIZE, true },

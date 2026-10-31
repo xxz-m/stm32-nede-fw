@@ -18,6 +18,28 @@
 #include <stdio.h>
 #include <string.h>
 
+/** @brief 核验计划属于后端选择信息，业务层不引用具体芯片指令。 */
+static ModemBackend const *verifyBackend(void) {
+#if MODEM_COMPONENT_BACKEND == MODEM_BACKEND_ML307C
+    return &Modem_Ml307cVerify_Backend;
+#else
+    return (ModemBackend const *)0;
+#endif
+}
+/** @brief 仅连接期选择核验计划；在线期仍使用原后端接口。 */
+static ModemBackend const *connectBackend(ModemComponent const *me) {
+    return me->startup_check?verifyBackend():Modem_Backend_Get();
+}
+/** @brief 配置核验与迁移清单/清槽必须收齐独立OK，拒绝截断及NET通知抢答。 */
+static bool configFinalOk(ModemComponent const *me) {
+    ModemBackend const *b=connectBackend(me);
+    ModemOp op;
+    if(me->startup_check) { return true; }
+    if(me->state==MODEM_COMPONENT_READY || me->state==MODEM_COMPONENT_IDLE || me->plan_step>=b->plan_count) { return false; }
+    op=b->plan[me->plan_step].op;
+    return op==MODEM_OP_PUBLISH_SCAN || op==MODEM_OP_PUBLISH_PRUNE || op==MODEM_OP_PUBLISH_VERIFY;
+}
+
 /*--------------------------------------------------------------- 主题定义 */
 /*! 主题后缀；拼装方式见 `buildTopics()` 的 `"%s%s/%s%s"`
 *  （主题前缀 + product + '/' + device + 后缀；两个 '/' 的归属不同，见下）。
@@ -384,6 +406,10 @@ static void buildTopics(ModemComponent *me) {
         }
         if (slot->direction != MODEM_DIR_SUBSCRIBE) {
             slot->publish_id = me->next_publish_id++;
+#if MODEM_COMPONENT_TOPIC_PUBLISH_COMMAND_ONLY != 0U
+            /* 序号继续递增，保证已有模组命令应答仍用槽5，旧槽2/3/4停止登记。 */
+            if(index!=MODEM_TOPIC_REPORT && index!=MODEM_TOPIC_COMMAND_REPLY) { slot->publish_id=0U; }
+#endif
         }
     }
 }
@@ -392,6 +418,7 @@ static void buildTopics(ModemComponent *me) {
 /* NOTE (前向声明)：feedLine() 识别到「会话已丢」时要立刻判链路失效，而 failPlan()
  * 定义在它后面（与计划推进放在一起，见 #138）。 */
 static void failPlan(ModemComponent *me, ModemFailure failure);
+
 
 /** @brief 把一整行交给主动通知拦截器或 AT 引擎。 */
 static void feedLine(ModemComponent *me, char const *line, uint32_t now) {
@@ -404,7 +431,7 @@ static void feedLine(ModemComponent *me, char const *line, uint32_t now) {
      *   为什么必须这么做：本函数对认不出的行是**静默丢弃**的（下面 `at.phase != WAITING`
      *   就直接 return），所以「串口没有下行迹象」既可能是消息没到模组，也可能是到了但
      *   通知名称与 `backend->urc_starts` 不匹配。不打出原始行就无法区分这两种情况。
-     *   本函数只处理入方向，因此不会把出站命令里的凭据带进日志。
+     *   NOTE (2026-10-17)：入方向也会带认证读回或命令回显，不能据此认定没有凭据。
      *   开关见 `APP_CFG_MODEM_TRACE_URC`，确认完应改回 0。 */
 #if (MODEM_COMPONENT_TRACE_URC_ENABLE != 0U)
     if ((strstr(line, "+MQTT") != (char const *)0) ||
@@ -483,6 +510,9 @@ static void feedLine(ModemComponent *me, char const *line, uint32_t now) {
         me->response_len++;
         me->response[me->response_len] = '\0';
     }
+    else if(configFinalOk(me)) { me->startup_response_overflow=true; }
+    /* 核验等待独立最终OK，不能把+NET含OK的URC当成完整清单结束。 */
+    if(configFinalOk(me) && strcmp(line,"OK")!=0 && !ModemAt_LineHasError(line)) { return; }
     /* UTC作业必须等独立最终OK，不能把含OK的诊断文本误判为完成。 */
     if(me->runtime_op==MODEM_RUNTIME_TIME && strcmp(line,"OK")!=0 && !ModemAt_LineHasError(line)) { return; }
     (void)ModemAt_Feed(&me->at, line, length, now);
@@ -506,6 +536,7 @@ static void feedByte(ModemComponent *me, uint8_t byte, uint32_t now) {
         me->line[me->line_len++] = (char)byte;
     } else {
         me->line_overflow = true;
+        if(configFinalOk(me)) { me->startup_response_overflow=true; }
         me->line_len = 0U;
         MODEM_TRACE(me, "line too long; dropped");
     }
@@ -555,6 +586,8 @@ static void finishPlan(ModemComponent *me) {
     }
     me->cell_period_ms = (uint32_t)MODEM_COMPONENT_CELL_PERIOD_S * 1000U;
     me->report_requested = false;  /* 首报也必须由 App 先完成一次新采样。 */
+    if(me->startup_check) { MODEM_TRACE(me,"stored configuration verified; reset skipped"); }
+    me->startup_check=false;
     me->state = MODEM_COMPONENT_READY;
     MODEM_TRACE(me, "cloud link ready");
 }
@@ -712,7 +745,7 @@ static void describeReply(char const *source, char *out, size_t capacity) {
 *   即「只有出错才把命令和应答刷出来」（2026-09-19 调整）。 */
 static void traceStepResult(ModemComponent *me, char const *tag,
                             ModemFailure reason) {
-    ModemBackend const *backend = Modem_Backend_Get();
+    ModemBackend const *backend = connectBackend(me);
     ModemStep const *step = &backend->plan[me->plan_step];
     char command[MODEM_DIAG_FIELD_MAX];
     char reply[MODEM_DIAG_REPLY_MAX];
@@ -727,7 +760,7 @@ static void traceStepResult(ModemComponent *me, char const *tag,
      *   光是前缀就 11 字节、product 段又占掉一大截 —— 截断后**恰好把后缀丢了**，
      *   于是 `MT+MQTTSUB="sensor-product/86941308` 根本看不出失败的是哪一条主题。
      *   实测排查时就卡在这里。主题名不含凭据，可以整条打出。 */
-    if (step->op == MODEM_OP_TOPIC_SUB) {
+    if (step->op == MODEM_OP_TOPIC_SUB && step->mode == MODEM_STEP_TOPIC) {
         char const *name = me->topic[me->topic_cursor].name;
 
         produced = snprintf(line, sizeof(line),
@@ -807,6 +840,10 @@ static void traceLocationFailure(ModemComponent *me,char const *tag,char const *
 static uint8_t topicTotal(ModemComponent const *me, ModemOp op) {
     uint8_t index;
     uint8_t total = 0U;
+    if(op==MODEM_OP_PUBLISH_PRUNE) {
+        for(index=0U;index<8U;++index) { if(me->publish_prune_mask&(1U<<index)) { ++total; } }
+        return total;
+    }
 
     for (index = 0U; index < (uint8_t)MODEM_TOPIC_COUNT; ++index) {
         ModemTopicSlot const *slot = &me->topic[index];
@@ -830,6 +867,10 @@ static uint8_t topicTotal(ModemComponent const *me, ModemOp op) {
 static uint8_t topicIssued(ModemComponent const *me, ModemOp op) {
     uint8_t index;
     uint8_t issued = 0U;
+    if(op==MODEM_OP_PUBLISH_PRUNE) {
+        for(index=0U;index<=me->topic_cursor && index<8U;++index) { if(me->publish_prune_mask&(1U<<index)) { ++issued; } }
+        return issued;
+    }
 
     for (index = 0U; (index <= me->topic_cursor) && (index < (uint8_t)MODEM_TOPIC_COUNT);
          ++index) {
@@ -847,13 +888,13 @@ static uint8_t topicIssued(ModemComponent const *me, ModemOp op) {
 
 /** @brief 某一步**成功**时只打进度，不打命令与应答。
 *  NOTE (与 traceStepResult 的分工，2026-09-19 按用户要求调整)：成功路径每一步都打
-*   cmd/rx 会把串口刷满——连接计划 17 步，主题步还要按主题逐条展开，一次连接就是
+*   cmd/rx 会把串口刷满——连接计划含多步，主题步还要按主题逐条展开，一次连接就是
 *   二十多行；而排查时真正要看的只是「卡在第几步」。所以成功一律压成 `step N/M ok`，
 *   命令与应答只在异常路径（wait / resend / recover / fail / write-fail）出现。
 *  NOTE (为什么主题步要补 topic k/n)：主题步不推进 plan_step，只推进 topic_cursor，
 *   只打 `step 14/17 ok` 会连着出现四行完全一样、看不出走到第几条。 */
 static void traceStepProgress(ModemComponent *me) {
-    ModemBackend const *backend = Modem_Backend_Get();
+    ModemBackend const *backend = connectBackend(me);
     ModemStep const *step = &backend->plan[me->plan_step];
     char line[MODEM_DIAG_LINE_MAX];
     int produced;
@@ -876,9 +917,9 @@ static void traceStepProgress(ModemComponent *me) {
 
 /** @brief 连接开始时打一行总步数，给后续的 N/M 做参照。 */
 static void tracePlanStart(ModemComponent *me) {
-    ModemBackend const *backend = Modem_Backend_Get();
-    char line[32];
-    int produced = snprintf(line, sizeof(line), "connecting, %u steps",
+    ModemBackend const *backend = connectBackend(me);
+    char line[64];
+    int produced = snprintf(line, sizeof(line), me->startup_check?"checking stored configuration, %u steps":"connecting, %u steps",
                             (unsigned)backend->plan_count);
 
     MODEM_TRACE(me, (produced > 0) ? line : "connecting");
@@ -900,6 +941,7 @@ static void sendStep(ModemComponent *me, ModemStep const *step, char const *expe
 
     me->response_len = 0U;
     me->response[0] = '\0';
+    me->startup_response_overflow=false;
     me->attempt++;
     me->failure_step = me->plan_step;
     if ((length + 2U) >= sizeof(me->command)) {
@@ -932,7 +974,7 @@ static bool stepIsRepeat(uint8_t mode) {
 
 /** @brief 取计划中下一步；所有步骤都已完成时转入在线态。 */
 static void startPlanStep(ModemComponent *me, uint32_t now) {
-    ModemBackend const *backend = Modem_Backend_Get();
+    ModemBackend const *backend = connectBackend(me);
     char expected[MODEM_COMPONENT_TOKEN_MAX];
 
     for (;;) {
@@ -953,6 +995,9 @@ static void startPlanStep(ModemComponent *me, uint32_t now) {
             me->next_attempt_ms = now;
             sendStep(me, step, expected, now);
             return;
+        }
+        if(me->startup_check) {
+            me->failure=MODEM_FAILURE_RESPONSE; stepFailed(me,step,now); return;
         }
         /* 这一步在当前配置下没有内容（例如某方向没有已登记主题） */
         ++me->plan_step;
@@ -976,7 +1021,7 @@ static uint32_t interCommandDelay(ModemStep const *step) {
 
 /** @brief 当前步骤成功：TOPIC 步前进一条主题，其余前进整步。 */
 static void stepSucceeded(ModemComponent *me, uint32_t now) {
-    ModemBackend const *backend = Modem_Backend_Get();
+    ModemBackend const *backend = connectBackend(me);
     ModemStep const *step = &backend->plan[me->plan_step];
     uint32_t delay_ms;
 
@@ -1009,10 +1054,11 @@ static void stepSucceeded(ModemComponent *me, uint32_t now) {
 
 /** @brief 当前步骤失败：按模式继续、重试、补救或整条计划失败。 */
 static void stepFailed(ModemComponent *me, ModemStep const *step, uint32_t now) {
-    ModemBackend const *backend = Modem_Backend_Get();
+    ModemBackend const *backend = connectBackend(me);
 
     ModemAt_Reset(&me->at);
-    if ((step->mode == MODEM_STEP_OPTIONAL) || (step->mode == MODEM_STEP_TOPIC)) {
+    if ((step->mode == MODEM_STEP_OPTIONAL) ||
+        (step->mode == MODEM_STEP_TOPIC && step->op!=MODEM_OP_PUBLISH_PRUNE)) {
         /* OPTIONAL：诊断类命令失败不影响连接；TOPIC：单条主题失败不拖垮整条链路。 */
         traceStepResult(me, "fail", me->failure);
         stepSucceeded(me, now);
@@ -1048,12 +1094,21 @@ static void stepFailed(ModemComponent *me, ModemStep const *step, uint32_t now) 
         }
     }
     traceStepResult(me, "fail", me->failure);
+    if(me->startup_check) {
+        /* NOTE (回退)：不把核验失败视作连接成功，也不立即断电重启。 */
+        MODEM_TRACE(me,"configuration check missed; full configuration follows");
+        me->startup_check=false; me->startup_response_overflow=false;
+        me->plan_step=me->topic_cursor=0U; me->attempt=0U; me->recover_done=false;
+        me->failure=MODEM_FAILURE_NONE;
+        me->step_delay_active=true; me->step_delay_until_ms=now+MODEM_COMPONENT_AT_GAP_MS;
+        tracePlanStart(me); return;
+    }
     failPlan(me, me->failure);
 }
 
 /** @brief 连接阶段推进：在途命令判结果，没有在途命令就发下一步。 */
 static void connectLoop(ModemComponent *me, uint32_t now) {
-    ModemBackend const *backend = Modem_Backend_Get();
+    ModemBackend const *backend = connectBackend(me);
     ModemStep const *step;
     ModemAtResult result;
     char expected[MODEM_COMPONENT_TOKEN_MAX];
@@ -1140,6 +1195,7 @@ static void connectLoop(ModemComponent *me, uint32_t now) {
     }
     expected[0] = '\0';
     if (!backend->build(me, me->plan_step, expected, sizeof(expected))) {
+        if(me->startup_check) { me->failure=MODEM_FAILURE_RESPONSE; stepFailed(me,step,now); return; }
         ++me->plan_step;
         me->topic_cursor = 0U;
         startPlanStep(me, now);
@@ -1775,7 +1831,7 @@ static void readyLoop(ModemComponent *me, uint32_t now) {
     }
     /* 会话复核优先于任何上行，且**不受上行退避节流**（2026-10-14）：会话是否可用决定
      * 后面每条命令有没有意义；一次心跳丢失/一条 8002 先查状态，能避免盲目重发 22 秒。 */
-    if (me->session_check) {
+    if (me->session_check && !me->draining) {
         startRuntime(me, MODEM_RUNTIME_STATE, now);
         return;
     }
@@ -1787,6 +1843,10 @@ static void readyLoop(ModemComponent *me, uint32_t now) {
     }
     if (me->reply_pending) {
         startRuntime(me, MODEM_RUNTIME_REPLY, now);
+    } else if(me->draining) {
+        /* 已受理0C命令必须完成；App门控会阻止新的自动校时。 */
+        if(me->time_requested) { startRuntime(me,MODEM_RUNTIME_TIME,now); }
+        else if(me->report_requested && me->report_enabled) { startRuntime(me,MODEM_RUNTIME_REPORT,now); }
     } else if (me->time_requested) {
         startRuntime(me, MODEM_RUNTIME_TIME, now);
     } else if (me->signal_requested) {
@@ -1859,6 +1919,10 @@ void Modem_Component_Start(ModemComponent *me) {
     }
     ModemAt_Reset(&me->at);
     buildTopics(me);
+    me->draining=false; me->downlink_pending=false;
+    me->startup_check=MODEM_COMPONENT_STARTUP_VERIFY_ENABLE!=0U && verifyBackend()!=(ModemBackend const *)0;
+    me->startup_response_overflow=false;
+    me->publish_prune_mask=0U;
     me->plan_step = 0U;
     me->topic_cursor = 0U;
     me->attempt = 0U;

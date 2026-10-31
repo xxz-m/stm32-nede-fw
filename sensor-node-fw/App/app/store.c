@@ -5,6 +5,8 @@
  * NOTE (失败)：保存失败保留 dirty 并停止无限重试；下一次编辑可重新尝试。
  *===========================================================================*/
 #include "store_internal.h"
+#include "app_power.h"
+#include "drv_storage.h"
 #include "history.h"
 #include "app_prio.h"
 #include "app_signals.h"
@@ -16,7 +18,13 @@ void Q_onAssert(char const * const module, int loc);
 Store STORE_instance;
 QActive * const AO_Store = &STORE_instance.super;
 static QEvt const *l_queue[8];
+static volatile bool l_dma_scan;
 #define STORE_TICKS ((APP_CFG_STORE_PROCESS_PERIOD_MS * BSP_TICKS_PER_SEC) / 1000U)
+/** @brief 只有启动只读恢复可按完成事件连贯推进，写擦仍按原周期让出。 */
+static bool scanActive(Store const *me) {
+    return APP_CFG_STORE_DMA_SCAN_ENABLE!=0U &&
+        (me->phase==STORE_LOADING || (me->present && App_History_Recovering()));
+}
 /** @brief 一次成功或失败的装载都结束启动等待；读错误时禁止覆盖介质。 */
 static void loadFinished(Store *me) {
     SvcConfigJournalInfo info;
@@ -72,7 +80,7 @@ static void saveFinished(Store *me) {
     me->phase = STORE_READY;
 }
 /** @brief 推进日志或 I2C 诊断；所有存储作业只由本 AO 持有。 */
-static void process(Store *me) {
+static void processWork(Store *me) {
     if (me->phase == STORE_DISABLED) { return; }
     if (App_History_Busy()) { App_History_Process(); return; }
     if (me->phase == STORE_LOADING || me->phase == STORE_SAVING) {
@@ -85,8 +93,19 @@ static void process(Store *me) {
     if(me->present) { App_History_Process(); }
     App_Store_ScanProcess(); /* 保留 AT+I2C? 诊断，独立于 Flash 参数介质。 */
 }
+/** @brief 日志/历史/参数全部空闲才请求睡眠，睡眠SPI也由Store节拍收回。 */
+static void process(Store *me) {
+    unsigned i,steps=scanActive(me)?APP_CFG_STORE_SCAN_STEP_BUDGET:1U;
+    l_dma_scan=scanActive(me);
+    for(i=0U;i<steps;++i) {
+        processWork(me);
+        if(!scanActive(me) || BSP_spiIsBusy() || DRV_Storage_NeedsDelay()) { break; }
+    }
+    l_dma_scan=scanActive(me);
+    if(me->phase!=STORE_DISABLED) { SVC_Storage_IdleProcess(App_Store_IsIdle()); }
+}
 /** @brief 单状态 AO，周期推进 DMA 结果和芯片 BUSY，禁止原地等待。 */
-static QState active(Store * const me, QEvt const * const e) {
+static QState handle(Store * const me, QEvt const * const e) {
     switch (e->sig) {
         case Q_ENTRY_SIG: QTimeEvt_armX(&me->tick, STORE_TICKS, STORE_TICKS); return Q_HANDLED();
         case STORE_TICK_SIG: case STORE_BUS_SIG: case STORE_CMD_SIG: process(me); return Q_HANDLED();
@@ -95,12 +114,35 @@ static QState active(Store * const me, QEvt const * const e) {
         default: return Q_SUPER(&QHsm_top);
     }
 }
+/** @brief 存储芯片确认睡眠后才停节拍，编辑或历史事件立即恢复推进。 */
+static QState active(Store * const me, QEvt const * const e) {
+    /* NOTE (QP内部探测)：0号父状态查询和INIT不得提前装载ENTRY拥有的时间事件。 */
+    if(e->sig<Q_USER_SIG && e->sig!=Q_ENTRY_SIG) { return handle(me,e); }
+#if APP_CFG_STOP_ENABLE != 0U
+    bool ready=App_Store_IsIdle() && DRV_Storage_IsSleeping();
+    if(e->sig==SYS_POWER_PREPARE_SIG) {
+        if(ready) { (void)QTimeEvt_disarm(&me->tick); }
+        App_Power_Vote(e,APP_POWER_STORE,ready,false,0U); return Q_HANDLED();
+    }
+    if(e->sig==SYS_POWER_RESUME_SIG) {
+        App_Power_Timer(&me->tick,!ready,STORE_TICKS);
+        App_Power_Resumed(APP_POWER_STORE); return Q_HANDLED();
+    }
+    if(e->sig!=Q_ENTRY_SIG && e->sig!=Q_EXIT_SIG && e->sig!=STORE_TICK_SIG && e->sig!=STORE_BUS_SIG) { App_Power_Activity(); }
+#endif
+    {
+        QState state=handle(me,e);
+        App_Power_Timer(&me->tick,!App_Store_IsIdle() || !DRV_Storage_IsSleeping(),STORE_TICKS);
+        return state;
+    }
+}
 /** @brief 初始转换只进入 Active。 */
 static QState initial(Store * const me, void const * const par) { (void)me; (void)par; return Q_TRAN(&active); }
 /** @brief 构造影子和日志作业；必须先于 BLE/4G 构造，不访问总线。 */
 void Store_ctor(void) {
     Store *me = &STORE_instance;
     memset(me, 0, sizeof(*me));
+    l_dma_scan=APP_CFG_STORE_DMA_SCAN_ENABLE!=0U;
     App_History_Init();
     QActive_ctor(&me->super, Q_STATE_CAST(&initial));
     QTimeEvt_ctorX(&me->tick, &me->super, STORE_TICK_SIG, 0U);
@@ -123,6 +165,11 @@ void Store_start(void) {
 void Store_i2cSink(void) {
     static QEvt const evt = { (QSignal)STORE_BUS_SIG, 0U, 0U };
     (void)QACTIVE_POST_X(AO_Store, &evt, 0U, 0U);
+}
+/** @brief DMA ISR只投递单个静态唤醒事件；队满依靠10ms后备，不在中断重试。 */
+void Store_spiSink(void) {
+    static QEvt const evt={(QSignal)STORE_BUS_SIG,0U,0U};
+    if(l_dma_scan) { (void)QACTIVE_POST_X(AO_Store,&evt,0U,0U); }
 }
 /** @brief 主上下文编辑通知，调用者不等待落盘。 */
 void App_Store_PostEdit(void) {

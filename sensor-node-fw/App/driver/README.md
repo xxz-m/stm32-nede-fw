@@ -1,10 +1,16 @@
 ---
 status: 进行中
 owner: 待填
-updated: 2026-10-17
+updated: 2026-10-29
 ---
 
 # 器件驱动层（Driver）
+
+2026-10-29（#171，用户确认）：SPI1 Flash启动只读恢复改为DMA完成事件驱动，RX完成/双向DMA错误优先级5通知Store，单次事件最多推进8个短状态；ISR不取结果或发下一指令。10ms周期仍兜底丢通知/超时，芯片BUSY及写擦保留原让出节奏；Sensor维持原轮询与SPI所有权。880扇区主机模型历史恢复由50430ms降为2026ms，含参数加载总计56890→2305ms；仅为模型，不是实板耗时。历史格式/FIFO/掉电保护及100Hz QP/1kHz HAL不变，IOC已登记IRQ并禁生成重复handler。验证见 [[14-低功耗方案#7.7 DMA事件驱动加速首次历史恢复（2026-10-29）]]、[[08-改动日志]] #171。
+
+2026-10-28（#163）：STOP协调由App负责，驱动不接触QP电源事件。Sensor/Store只有在`DRV_Sensor_IsSleeping()`/`DRV_Storage_IsSleeping()`为真且所有作业收尾后才撤销过程定时器；不能用错误终态代替物理睡眠。新请求恢复过程推进。BSP ADC时钟改48MHz/4=12MHz，PC1高开启、低关闭保持；HOLD_ON调试配置阻止STOP。验证：`workflow_test.ps1 -SensorIdle`、`storage_test.ps1 -Stop`及第14篇§3.4，实板电流待测。
+
+2026-10-17阶段B（#159）：`drv_scl3300_power.*`仅在主驱动无在途帧时发送Power Down/唤醒；SensorCycle整批前`DRV_Sensor_SetAwake(true)`、批后false，`Process`继续取完原作业再睡，唤醒重新复位/恢复Mode1～4及角度使能并检查稳定/STATUS。睡眠时可记录下一模式，不操作SPI。初始无采样需求，采样AO停采状态仍推进收尾。`drv_w25q32_power.*`经Storage接收Store空闲意图，05物理BUSY清零后B9，等待1ms；Start自动AB/等待1ms后才读写，MCU单独复位也先AB。不在睡眠态轮询05，不以逻辑失败代表BUSY=0；电源失败不覆盖旧作业结果，等新作业才恢复。睡眠/唤醒与主驱动共用唯一IO所有权，不抢SCL共享SPI。验证：`powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/scl3300_test.ps1`6组；同目录`storage_test.ps1`9组/267切电点，新增睡眠竞争、忙态超时、MCU复位恢复；`history_test.ps1`7组/225切电点+RTC3组+Store事件1组。实板功耗及首批数据仍待L5。
 
 2026-10-17：`DRV_Sensor_SetMode(1..4)` 受理非阻塞模式切换；相同模式幂等，未就绪或有未收取SPI帧/作业返回BUSY，不抢占共享总线、不丢DMA缓冲。采样AO在完整批次交付后调用，复用复位/模式写入/稳定等待/STATUS清除/自检流程。加速度灵敏度与稳定等待取驱动当前模式，编译宏仅作启动默认；`DRV_Sensor_Mode()` 只在采样上下文使用。负角度补码修复保留。验证：`powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/scl3300_test.ps1`，新增真实SPI模式指令/四种灵敏度、忙态事务保留和整批边界；L5待上板。
 
@@ -71,12 +77,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/smo
 
 `drv_battery.*` 通过 `BSP_adc*` 与 `BSP_batteryGateSet()` 访问硬件，不直接包含 HAL。
 `Init → StartSample → 周期 Process → IsDone → GetSample`；失败终态也必须消费，取消用 `Cancel()`。
-PC1 拉低开启，等待至少 5 ms 后读 PC0 四次，释放 PC1，再读内部参考四次；成功、超时和取消都释放开关并关闭 ADC/VREFINT。
-当前 `APP_CFG_BATTERY_GATE_HOLD_LOW=0`，恢复上述正常流程。排障时可设为 1，让 BSP 忽略释放请求、始终保持 PC1 开漏低以测量 PC0；测试模式不改变 Driver 的采样时序和结果判断。
+2026-10-28 按用户确认的带 Q5 实板修正：PC1 推挽拉高开启，等待至少 5 ms 后读 PC0 四次，拉低关闭，再读内部参考四次；成功、超时和取消都关闭分压与 ADC/VREFINT。GPIO 极性仍只归 BSP，Driver 使用抽象使能接口。
+当前 `APP_CFG_BATTERY_GATE_HOLD_ON=0`。排障时可设为 1，让 BSP 忽略关闭请求、始终保持 PC1 高以测量 PC0；测试后恢复 0。旧 `HOLD_LOW` 宏移除。换算为 0mV 时返回 `DRV_ERR_BUS`，原因 `battery_zero`，不会作为有效电池电压上报。
 电压以 mV 返回，基于 VREFINT 典型值估算，不输出电量百分比；量程和平均次数集中在 `app_config.h`。
 失败可用 `DRV_Battery_GetDiagnostic()` 查具体原因、通道、ADC 状态、采样次数及原始值；诊断保留至下次作业，不能代替成功快照。日志由 AO_Sensor 输出，Driver 不反向依赖日志服务。详见 [[07-接口约定#电池电压接口]]。
 主机验证：`powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/battery_test.ps1`（仓库根目录）。
-现板 PC1 的 4.2 V 上拉风险及硬件验证要求见 [[03-资源分配#电池采样与现板限制]]。
+主机脚本同时运行真实 BSP/Driver 的正常和持续开启 GPIO 模型，覆盖高有效、先写锁存再切模式、参考阶段关闭、取消/超时/零值清理。当前 Q5/Q9 接线与硬件验证要求见 [[03-资源分配#电池采样与现板限制]]。
 
 ## 依赖规则
 

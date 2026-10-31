@@ -18,6 +18,9 @@ bool App_ModemClock_Request(ModemClock *clock,ModemComponent *component) {
     LOG_I("rtc: querying module UTC"); return true;
 }
 void App_ModemClock_Process(ModemClock *clock,ModemComponent *component,uint32_t now) {
+    App_ModemClock_ProcessGated(clock,component,now,true);
+}
+void App_ModemClock_ProcessGated(ModemClock *clock,ModemComponent *component,uint32_t now,bool allow_request) {
     uint64_t utc=0U; bool success=false;
     if(Modem_Component_TakeTimeResult(component,&success,&utc)) {
         if(!success || utc<APP_CFG_TIME_MIN_MS || utc>=APP_CFG_TIME_MAX_MS) { failed(clock,now); }
@@ -41,7 +44,7 @@ void App_ModemClock_Process(ModemClock *clock,ModemComponent *component,uint32_t
         } else if(!Modem_Component_IsReady(component)) { failed(clock,now); }
         return;
     }
-    if(clock->automatic && Modem_Component_IsReady(component) && (int32_t)(now-clock->retry_at_ms)>=0) {
+    if(allow_request && clock->automatic && Modem_Component_IsReady(component) && (int32_t)(now-clock->retry_at_ms)>=0) {
         if(!App_ModemClock_Request(clock,component)) { clock->retry_at_ms=now+APP_CFG_MODEM_TIME_RETRY_MS; }
     }
 }

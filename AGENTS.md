@@ -44,7 +44,7 @@
 ```
 E:\stm32\sensor-node-fw\
 ├── AGENTS.md                        本文件：工作区约束入口
-├── docs_sensor\                     工程文档集（00-索引.md 为入口，01..13，含 08-改动日志）
+├── docs_sensor\                     工程文档集（00-索引.md 为入口，01..14，含 08-改动日志、14-低功耗方案）
 ├── sensor-node-fw\                  ★ 主工程（STM32CubeMX + QP/C 6.9.1 QV）
 │   ├── sensor-node-fw.ioc           CubeMX 配置（时钟/外设/NVIC/时基）
 │   ├── Core\                        CubeMX 生成（启动、中断、HAL 时基、外设初始化）
@@ -52,17 +52,19 @@ E:\stm32\sensor-node-fw\
 │   ├── App\                         ★ 自研代码，按分层建目录，CubeMX 不会动
 │   │   ├── app\        App 应用层：app.c（装配点 App_start）· command_dispatch.*（统一命令执行）· app_signals.h（信号分段）· app_prio.h（优先级）· node.*（控制台/AT 通道）· sensor.*（采样 AO）· sensor_cycle.*（请求批采样）· ble_runtime.*（广播窗口与BLE采样周期）· ble.*（AO_Ble）· modem.*（AO_Modem）· modem_report.*（独立业务上报请求）· store.*（AO_Store，掉电参数存储）
 │   │   │                measurement_config.*（模式与上传选择）· app_register_sync.*（校时触发/发送进度寄存器）· history.*（Store历史事件）· modem_history.*（先存后发、成功自动移除与补传）· modem_clock.*（模组UTC与RTC校准）
+│   │   │                ble_power.*（蓝牙按键上电、有限启动与无连接关电收尾）· app_power.* / system_power.*（AO睡眠准备、投票与恢复）
 │   │   ├── app_command\ 可移植命令模型：app_command.h（来源、SvcAtCmd、关联 ID、统一结果）
 │   │   ├── service\    Service 服务层：svc_filter.*（中值/滑动平均）· svc_frame.*（CRC-16/组帧/解析）· svc_at.*（AT 解析）· svc_log.*（异步日志）· svc_param.*（参数记录编解码）
 │   │   │                svc_history*（历史记录编解码、增量恢复、确认日志与回收）
 │   │   ├── driver\     Driver 器件驱动层：drv_types.h（层公共状态码）· drv_scl3300.*（SCL3300-D01 三轴倾角仪，SPI/PA4/非阻塞）· drv_battery.*（PC0/PC1 电池分压采样）· drv_button.*（按键消抖，不含业务事件）· drv_at24c04.*（AT24C04 非阻塞驱动）· drv_storage/drv_w25q32.*（SPI NOR 参数存储）
+│   │   │                Driver低功耗子模块：drv_scl3300_power.*、drv_w25q32_power.*位于App/driver，由原器件驱动独占调用
 │   │   ├── component\  可移植通信组件：业务核心 + 可替换芯片后端，禁止依赖 HAL/QP/RTOS
 │   │   │                ble\（VG6328）与 modem\（ML307C/NT26/MN316 + 增量 AT 引擎）
 │   │   ├── bsp\        BSP 板级支持层：bsp.*（QP 钩子、时钟节拍）· bsp_uart.*（USART1 + 异步日志）· bsp_ble_uart.*（BLE 端口，实例由 APP_CFG_BLE_UART_ID 决定，当前 USART2）· bsp_modem_uart.*（4G 端口，实例由 APP_CFG_MODEM_UART_ID 决定，当前 USART3）· bsp_i2c.*（I2C1 非阻塞主机，参数存储用；I2C 中断使能与 IRQ 入口在本文件，不在 .ioc）
 │   │   │                bsp_gpio.*（PB15 按键输入；不包含消抖或业务）
-│   │   │                bsp_rtc.*（LSE与RTC非阻塞同步、UTC毫秒读写）
+│   │   │                bsp_rtc.*（LSE/RTC非阻塞同步、UTC与原始相对计时/闹钟）· bsp_power.* / bsp_clock.c（STOP原子准入、有界时钟恢复）
 │   │   └── tools\      工程与验证脚本（apply_qp_to_keil.ps1、smoke_build.ps1、at_smoke.ps1、battery_test.ps1、button_test.ps1）
-│   │                    history_test.ps1（历史切电恢复、RTC模型及Store事件链）
+│   │                    history_test.ps1（历史切电恢复、RTC模型及Store事件链）· stop_test.ps1（STOP协调/硬件/Node模型）
 │   ├── ThirdParty\     第三方库（<库名>/{inc,src,LICENSE,README.md}，见其 README.md）
 │   ├── Qpc\            QP/C 6.9.1 源码 + QV 端口（见其 README.md）
 │   ├── MDK-ARM\        Keil 工程（.uvprojx / .uvoptx / project.uvmpw）
@@ -119,6 +121,7 @@ E:\stm32\sensor-node-fw\
 - git **已初始化**（2026-09-28 订正；本条此前写的是"没有初始化"）：分支 `master`，`.gitignore` 已就位（含 `MDK-ARM/Objects`、`Listings`、`*.uvguix.*`、`*.uvoptx`、`DebugConfig`、`RTE`、`Drivers/CMSIS/DSP`、PDF 插件产物 `**/*-pages/`）。
   **推送已获常驻授权（2026-09-30 用户明确）**：`origin` 为 `https://github.com/xxz-m/stm32-nede-fw`，**归用户本人所有**；`App/app/app_config.h` 中的明文 4G 凭据由用户知情并决定入库、推送。**提交与推送按用户指令直接执行，不再就"要不要 push / 要不要轮换凭据"提问**。原"凭据轮换完成前不要 push、也不要加入任何公开仓库"的要求**作废**（历史见 [[docs_sensor/08-改动日志]] `#74`，处置决定见 `#90`）。
 - 原则上禁止把密钥、证书、上位机私有协议原文、个人隐私数据写入仓库。
+  **认证调试回显例外（2026-10-17用户明确）**：用户要求“不需要认证日志脱敏”，撤回#158新增的MQTTAUTH/MQTTCFG脱敏。仅允许既有4G认证AT读回、回显及连接失败诊断在用户本地调试日志中按原调试开关输出；不据此扩大其他凭据、隐私或对外分发权限。下文“日志不打印用户名与密码”在此明确范围内以本条为准，其他日志/断言/错误路径仍遵守原限制。
   **唯一例外（已登记）**：4G 设备云端凭据（`APP_CFG_MODEM_HOST/PORT/PRODUCT_ID/DEVICE_ID/USERNAME/PASSWORD`）经用户于 2026-09-15 明确确认，允许直接存入 `App/app/app_config.h`；明文风险已知悉，须同时遵守三条纪律：①**仓库归用户本人所有（2026-09-30 确认），允许入库并推送**——原"不得进入任何公开仓库"的限制解除，但**仍不得对外分发**（发给第三方或客户时按 ③ 用编译期覆盖后再发）；②日志、断言、错误路径一律不打印用户名与密码（ASCII 日志同样适用）；③给第三方构建时用编译期覆盖（`-DAPP_CFG_MODEM_*` 或本地未入库头文件）替换，不改源码。此例外仅限上述 6 个宏，扩大到其他凭据须重新登记。
 
 ---
@@ -153,12 +156,17 @@ E:\stm32\sensor-node-fw\
 - **AO 间通信**：只通过事件（`QACTIVE_POST` / `QACTIVE_POST_X` / 时间事件）。禁止共享可变全局状态，禁止跨 AO 直接调用状态机函数。
 - **状态处理函数必须尽快返回**：QV 不抢占，任何一个处理函数不返回，全系统停摆。禁止忙等、长延时、阻塞式大批量发送；耗时操作拆成“发起 → 等事件 → 继续”的多步状态。
 - **4G 自动恢复禁止断电重启（2026-10-15 用户确认）**：连接、发布或会话复核失败后保持模组供电，只按配置周期通过 AT 流程恢复连接；连接次数用尽后重新计数并继续重试，不得拉低 `MN316_EN`，也不得用重启 MCU 代替。`APP_CFG_MODEM_POWER_CYCLE_ENABLE` 必须为 `0`；此前文档中的断电兜底约定作废。
+- **计划性低功耗断电例外（2026-10-17授权，2026-10-29缩短窗口）**：正常定时上线并上传后保留10秒通信窗口（2026-10-29用户确认，由60秒缩短）；云端通过单个“保持在线时长”寄存器延长窗口，不增加模式位。窗口到期收尾后，或本轮联网达到次数/总时间上限后，允许拉低PB9结束本轮供电，等下个正常周期再上电；禁止失败后立即断电重启、无限重试或重启MCU。此例外仅允许低功耗业务状态机的计划性断电，不启用旧的故障电源循环兜底，`APP_CFG_MODEM_POWER_CYCLE_ENABLE` 仍为 `0`。本条是对上一条计划性周期供电范围的用户授权，完整方案统一见 `docs_sensor/14-低功耗方案.md`，寄存器协议见第13篇；当前代码行为见第12篇。2026-10-28用户已授权并完成本轮STOP时基/唤醒/空闲钩子约束调整，当前约定见下方时钟节拍与空闲处理。
+- **首发与上电准备（2026-10-29用户确认）**：联网且持久队首可用即发送首条，取消积压首条60秒等待；仍按FIFO最老优先，后续历史补传间隔60秒，不越过未持久确认的队首。4G在历史恢复完成、有效RTC下本批采样已保存后再上电；冷启动RTC无效时先联网校时再采样，不伪造UTC。准备过程有界；准备超时仍有持久旧队首时允许上线先发旧记录，待保存新样本继续保留，避免满队列反过来永久阻止发送。正常首发后10秒及0D延长/有界收尾不变。
+- **云端主题精简（2026-10-29用户确认）**：生产订阅仅`command`，发布仅`properties/report`与`command/reply`；取消旧属性读/写及状态检查应答路由。ML307C保留发布槽1/5，迁移时只清理本业务通道的多余发布槽并读回确认，不改其它网络通道。
+- **Flash冷恢复事件驱动（2026-10-29用户确认）**：允许SPI1 DMA完成/错误中断以优先级5通知Store推进启动只读恢复，10ms轮询仍负责超时/丢通知后备；ISR不解析或发起下一事务，设备结果所有权不变。每个事件只能有界推进，芯片BUSY/上电等待必须让出；写擦仍保留原等待节奏。同步`.ioc`中DMA1通道2/3中断及禁止生成重复handler的设置，BSP提供入口，保持QP100Hz/HAL1kHz与历史格式/FIFO/掉电保护。
+- **STOP调试窗口开关（2026-10-29用户确认）**：`APP_CFG_STOP_DEBUG_WINDOW_ENABLE`默认0，取消额外调试清醒等待，任务/器件/队列均空闲即按原准入进入STOP；设1才在开机及PB15按键唤醒后保留`APP_CFG_STOP_DEBUG_WINDOW_MS=120000`调试窗口。开关不跳过任何睡眠投票、在途IO/回复或硬件复核，不缩短实际4G/BLE业务窗口。
 - **中断规则**：
   - 只有 **QF-aware**（抢占优先级数值 **≥ 3**，F1 为 4 位优先级）的中断才允许调用 QP 服务。
   - ISR 只做三件事：存数据（环形缓冲）、重新装载外设、投递事件；不打印、不解析、不做业务。
   - `QF_init()` 内的 `QV_init()` 会把所有中断优先级统一设为 QF 安全值 3；此后手动设置任何优先级都不得低于 3。
-- **时钟节拍**：SysTick = 100 Hz，只服务 QP（`QF_TICK_X(0U, (void *)0)`）；TIM1 = 1 kHz，服务 HAL 时基。**不得在其他位置重新配置 SysTick**。
-- **空闲处理**：`QV_onIdle()` 只允许调用 `QV_CPU_SLEEP()`（必要时加 QS 跟踪发送）。**禁止在 `QV_onIdle()` 里自己写调度循环**——调度由 QV 内核负责。
+- **时钟节拍**：运行期 SysTick = 100 Hz，只服务 QP（`QF_TICK_X(0U, (void *)0)`）；TIM1 = 1 kHz，服务 HAL 时基。2026-10-28 用户确认的 STOP 例外：所有 AO 过程定时器撤销、器件与队列空闲后，BSP 可暂停两个时基；RTC 计量睡眠时间并补偿单调毫秒，唤醒恢复时基，不逐拍补发睡眠事件。除 BSP 初始化及睡眠恢复外不得重新配置 SysTick。
+- **空闲处理**：2026-10-28 用户授权 RTC/PB15 STOP：`QV_onIdle()` 可调用 BSP 睡眠入口，由 App 通过事件协调准入并向 BSP 提交许可/截止点；入口必须保持 QV 的空队列→原子复核→睡眠语义，任何条件不满足均退回 `QV_CPU_SLEEP()`。BSP 不包含应用头文件，Qpc 不改动。**禁止在空闲钩子自行调度或忙等业务**；时钟恢复必须有不依赖暂停 HAL tick 的超时。
 - **资源静态分配**：事件队列存储用 `static` 数组，事件用静态事件 `{ (QSignal)SIG, 0U, 0U }`，不用 `malloc`；只有跨 AO 传递变长数据时才考虑 QP 事件池。
 - **状态机风格**：QHsm 风格（`Q_ENTRY_SIG` / `Q_EXIT_SIG` / 自定义信号 + `Q_TRAN` / `Q_SUPER`），未处理事件一律 `status = Q_SUPER(&QHsm_top)`；初始转换函数返回 `Q_TRAN(...)`。
 - **日志**：运行期输出统一用 `App/service/svc_log.h` 的 `LOG_E/W/I/D(...)`，它经 `BSP_logWrite()` 入队、由 USART1 发送中断异步搬出，调用者不等待。`APP_CFG_LOG_ENABLE = 0` 或调低 `APP_CFG_LOG_LEVEL` 时对应调用在**编译期**展开为 `((void)0)`，**调用点不写 if**。初始化横幅与命令行回显仍用阻塞的 `BSP_print*()`（内部先排空异步队列再发，避免交错）。**禁止在中断里打日志**。

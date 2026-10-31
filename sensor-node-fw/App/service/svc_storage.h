@@ -12,6 +12,8 @@ typedef struct { uint32_t base, size; bool writable; } SvcStorageRegion;
 bool SVC_Storage_Region(SvcStoragePartition part, SvcStorageRegion *region);
 /** @brief 检查分区布局与后端容量/擦除粒度；不访问总线。 */
 bool SVC_Storage_LayoutValid(void);
+/** @brief Store统一推进空闲休眠；逻辑作业仍由原服务推进，不重复推进活动事务。 */
+void SVC_Storage_IdleProcess(bool idle);
 /** @brief 从分区相对偏移读，拒绝跨区，忙时由调用方稍后重试。 */
 svc_status_t SVC_Storage_ReadStart(SvcStoragePartition part, uint32_t offset, uint8_t *data, uint32_t length);
 /** @brief 从分区相对偏移编程，拒绝跨区及 APP 区。 */

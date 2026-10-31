@@ -18,12 +18,14 @@ try {
                  (Join-Path $projectRoot 'App\component\ble'))
     $include += Join-Path $projectRoot 'App\app_command'
     $sources = @('App\app\app_register.c', 'App\app\app_register_command.c', 'App\app\app_register_sync.c',
-                 'App\app\cloud_command.c', 'App\app\report_period.c', 'App\app\measurement_config.c',
+                 'App\app\cloud_command.c', 'App\app\report_period.c', 'App\app\measurement_config.c', 'App\app\modem_power.c',
                  'App\service\svc_register.c', 'App\service\svc_frame.c',
                  'App\service\svc_param.c', 'App\service\svc_at.c',
                  'App\component\modem\modem_command.c', 'App\component\modem\modem_at.c',
                  'App\component\modem\backend\modem_mn316.c',
                  'App\component\modem\backend\modem_ml307c.c',
+                 'App\component\modem\backend\modem_ml307c_verify.c',
+                 'App\component\modem\backend\modem_ml307c_verify_parse.c',
                  'App\component\modem\backend\modem_nt26.c',
                  'App\tools\tests\register_test.c') | ForEach-Object { Join-Path $projectRoot $_ }
     $testExe = Join-Path $taskWorkDir 'register_test.exe'

@@ -1,5 +1,5 @@
 ﻿<# 主机验证历史Flash环形队列与掉电提交；不代替Keil或板端RTC/无线验证。 #>
-param([string]$Gcc='D:\Qt\Tools\mingw1310_64\bin\gcc.exe')
+param([string]$Gcc='D:\Qt\Tools\mingw1310_64\bin\gcc.exe',[switch]$Stop,[switch]$ProductionScan,[switch]$Polling)
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $testRoot=Join-Path $PSScriptRoot 'tests'
@@ -10,7 +10,7 @@ New-Item -ItemType Directory -Path $taskDir | Out-Null
 try {
     $include=@($testRoot,(Join-Path $projectRoot 'App\app'),(Join-Path $projectRoot 'App\bsp'),
                (Join-Path $projectRoot 'App\driver'),(Join-Path $projectRoot 'App\service'))
-    $sources=@('App\driver\drv_storage.c','App\driver\drv_w25q32.c','App\driver\drv_w25q32_io.c',
+    $sources=@('App\driver\drv_storage.c','App\driver\drv_w25q32.c','App\driver\drv_w25q32_io.c','App\driver\drv_w25q32_power.c',
                'App\service\svc_storage.c','App\service\svc_param.c','App\service\svc_frame.c',
                'App\service\svc_config_record.c','App\service\svc_config_journal.c',
                'App\service\svc_config_scan.c','App\service\svc_config_save.c',
@@ -40,14 +40,28 @@ try {
     $actorSources=@($sources | Where-Object { $_ -notlike '*\history_test.c' })
     $actorSources += Join-Path $projectRoot 'App\app\history.c'
     $actorSources += Join-Path $testRoot 'history_actor_test.c'
-    $actorArgs=@('-std=c11','-O2','-Wall','-Wextra','-Werror','-static','-DAPP_CFG_HISTORY_SECTORS=2','-DTEST_HISTORY_MESSAGES','-DTEST_REAL_HISTORY')
+    $actorArgs=@('-std=c11','-O2','-Wall','-Wextra','-Werror','-static','-DTEST_HISTORY_MESSAGES','-DTEST_REAL_HISTORY')
+    if(-not $ProductionScan) { $actorArgs += '-DAPP_CFG_HISTORY_SECTORS=2' }
+    if($Polling) { $actorArgs += '-DAPP_CFG_STORE_DMA_SCAN_ENABLE=0' }
     $actorArgs += @($include | ForEach-Object { '-I' + $_ })
     $actorArgs += $actorSources
+    if($Stop) {
+        $actorArgs += '-DTEST_STOP_COORDINATOR'
+        $actorArgs += Join-Path $projectRoot 'App\app\app_power.c'
+    }
     $actorArgs += @('-o',$actorExe)
     & $Gcc @actorArgs
     if($LASTEXITCODE -ne 0) { throw '历史AO消息模型编译失败' }
     & $actorExe
     if($LASTEXITCODE -ne 0) { throw '历史AO消息模型回归失败' }
+    $spiExe=Join-Path $taskDir 'spi_dma_event_test.exe'
+    $spiArgs=@('-std=c11','-O2','-Wall','-Wextra','-Werror','-static')
+    $spiArgs += @($include | ForEach-Object { '-I' + $_ })
+    $spiArgs += @((Join-Path $testRoot 'spi_dma_event_test.c'),'-o',$spiExe)
+    & $Gcc @spiArgs
+    if($LASTEXITCODE -ne 0) { throw 'SPI DMA寄存器模型编译失败' }
+    & $spiExe
+    if($LASTEXITCODE -ne 0) { throw 'SPI DMA事件模型回归失败' }
 } finally {
     if([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($taskDir)) -eq $tempRoot) {
         Remove-Item -LiteralPath $taskDir -Recurse -Force

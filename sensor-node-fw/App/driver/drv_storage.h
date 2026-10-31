@@ -17,6 +17,12 @@ void DRV_Storage_Init(void);
 DrvStorageGeometry DRV_Storage_Geometry(void);
 /** @brief 推进一次作业；由持有作业的 AO 周期调用，不等待器件 BUSY。 */
 void DRV_Storage_Process(void);
+/** @brief 最近Process需要等待硬件/芯片，下次应由周期或完成事件唤醒。 */
+bool DRV_Storage_NeedsDelay(void);
+/** @brief 由唯一存储所有者声明空闲；仍须周期Process完成B9，Start自动AB唤醒。 */
+void DRV_Storage_SetIdle(bool idle);
+/** @brief B9发送成功并经过进入等待，不代表已经测量功耗。 */
+bool DRV_Storage_IsSleeping(void);
 /** @brief 先等忙状态结束，再读 JEDEC ID；不改保护位、不全片擦除。 */
 drv_status_t DRV_Storage_ProbeStart(void);
 /** @brief 发起读；32 位地址，缓冲必须保持有效到完成，拒绝越界。 */

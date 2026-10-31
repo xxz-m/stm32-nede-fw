@@ -4,6 +4,7 @@
 #include "svc_frame.h"
 #include "svc_log.h"
 #include "modem_command.h"
+#include "modem_power.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -187,6 +188,27 @@ static void testSync(void) {
     exchange(false,"08,09,0A,0B","08,0000,09,0000,0A,0000,0B,0001");
     puts("PASS atomic 64-bit time registers, time validity/range/busy, incomplete/mixed groups and read-only sent progress");
 }
+/** @brief 用真实协议执行临时在线租期，验证整帧失败无副作用和来源限制。 */
+static void testHoldRegister(void) {
+    ModemPower power; AppCommandRequest req={0}; AppCommandResult result;
+    App_ModemPower_Init(&power,0U); CHECK(App_ModemPower_Wake(&power)); App_ModemPower_Published(&power);
+    sample.online_context=&power; sample.online_hold=&App_ModemPower_Hold; sample.online_remaining=&App_ModemPower_Remaining;
+    exchange(true,"0D,000A","0D,00"); exchange(false,"0D","0D,000A");
+    App_ModemPower_Tick(&power,60001U); exchange(false,"0D","0D,0009");
+    exchange(true,"0D,0005","0D,00"); CHECK(power.hold_until==360001U);
+    req.source=APP_COMMAND_SOURCE_MODEM; req.command.kind=SVC_AT_KIND_REGISTER_WRITE;
+    strcpy(req.command.value,"0D,0001,0000"); CHECK(App_Register_Dispatch(&req,&sample,&result));
+    CHECK(strcmp(result.raw,"+CME ERROR:6")==0 && power.hold_until==360001U);
+    req.source=APP_COMMAND_SOURCE_SERIAL; frame(req.command.value,"0D,0001");
+    CHECK(App_Register_Dispatch(&req,&sample,&result) && strstr(result.raw,"0D,NP") && power.hold_until==360001U);
+    exchange(true,"0D,FFFF","0D,00"); exchange(false,"0D","0D,FFFF");
+    CHECK(power.hold_until==60001ULL+65535ULL*60000ULL);
+    exchange(true,"0D,0000","0D,00"); CHECK(power.state==MODEM_POWER_DRAIN); exchange(false,"0D","0D,0000");
+    exchange(true,"0D,0002","0D,00"); CHECK(power.state==MODEM_POWER_ONLINE);
+    App_ModemPower_Off(&power); exchange(true,"0D,0001","0D,SE"); exchange(false,"0D","0D,0000");
+    sample.online_context=NULL; sample.online_hold=NULL; sample.online_remaining=NULL;
+    puts("PASS 0D real register CRC/source, overwrite/cancel, ceil/max duration and drain reopening");
+}
 int main(void) {
     char out[64]; frame(out,"01,0005"); CHECK(strcmp(out,"01,0005,65FC")==0);
     frame(out,"01,00"); CHECK(strcmp(out,"01,00,BF25")==0);
@@ -205,5 +227,6 @@ int main(void) {
       req.source=APP_COMMAND_SOURCE_SERIAL; frame(req.command.value,"0C,0001");
       CHECK(App_Register_Dispatch(&req,&sample,&result) && strstr(result.raw,"0C,NP") && sync_requests==1U); }
     puts("PASS network-time trigger register: queued-only response, status/busy/range, bad CRC and source restriction");
-    printf("PASS register suite: 6 groups, %u mapped exchanges\n",checks); return 0;
+    testHoldRegister();
+    printf("PASS register suite: 7 groups, %u mapped exchanges\n",checks); return 0;
 }

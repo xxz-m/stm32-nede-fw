@@ -1,6 +1,6 @@
 ﻿/*============================================================================
  * drv_battery.h —— Driver 层：单节锂电池开关分压采样
- * 目标硬件：PC1 控制 PMOS，PC0 接 10k/10k 分压；所属内核：QV，非阻塞。
+ * 目标硬件：PC1 经 Q5 高有效控制 PMOS，PC0 接 10k/10k 分压；QV，非阻塞。
  * 仅依赖 BSP，原始值与电压快照归调用者；不估算剩余电量百分比。
  *===========================================================================*/
 #ifndef DRV_BATTERY_H
@@ -41,6 +41,6 @@ bool DRV_Battery_IsDone(void);
 drv_status_t DRV_Battery_GetSample(DrvBatterySample *sample);
 /** @brief 返回诊断快照，不消费终态；保留至下次成功发起作业或初始化。 */
 DrvBatteryDiagnostic DRV_Battery_GetDiagnostic(void);
-/** @brief 停止作业并释放 PC1 为高阻；用于退出采样状态。 */
+/** @brief 停止作业并拉低 PC1 关闭分压；用于退出采样状态。 */
 void DRV_Battery_Cancel(void);
 #endif

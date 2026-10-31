@@ -35,7 +35,15 @@ void App_History_RequestHead(void) {
 }
 void App_History_Init(void) { memset(&l_history,0,sizeof(l_history)); SVC_History_Init(&l_history.queue); }
 bool App_History_Busy(void) { return l_history.queue.busy; }
-bool App_History_Idle(void) { return !l_history.queue.busy && l_history.count==0U && l_history.ack==0U; }
+bool App_History_Recovering(void) {
+    return !l_history.blocked && (!l_history.started ||
+        (l_history.queue.busy && l_history.queue.operation==1U));
+}
+bool App_History_Idle(void) {
+    /* 冷恢复尚未发起、通知尚未交付都需要Store继续推进，不能提前停表。 */
+    return (l_history.started || l_history.blocked) && !l_history.notify &&
+        !l_history.queue.busy && l_history.count==0U && l_history.ack==0U;
+}
 void App_History_Dispatch(QEvt const *e) {
     if(e->sig==SYS_HISTORY_APPEND_SIG) {
         if(l_history.count<APP_CFG_HISTORY_PENDING_DEPTH) {
@@ -65,8 +73,11 @@ void App_History_Process(void) {
     SvcHistory *h=&l_history.queue; svc_status_t st;
     if(l_history.blocked) { if(l_history.notify) { notifyHead(); } return; }
     if(!l_history.started) {
-        if(SVC_History_Load(h)==SVC_OK) { l_history.started=true; }
-        else { l_history.blocked=true; LOG_E("history: load rejected"); } return;
+        if(SVC_History_Load(h)==SVC_OK) {
+            l_history.started=true;
+            LOG_I("history: loading sectors=%u",(unsigned)APP_CFG_HISTORY_SECTORS);
+        }
+        else { l_history.blocked=true; l_history.notify=true; LOG_E("history: load rejected"); } return;
     }
     if(h->busy) {
         uint8_t operation=h->operation;

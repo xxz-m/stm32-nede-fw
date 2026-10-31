@@ -33,7 +33,20 @@ bool App_History_Acknowledge(uint64_t sequence) {
 bool App_History_Append(SvcHistoryRecord const *record) {
     if(!history_accept) { return false; } submitted_record=*record; ++submitted_count; return true;
 }
-char const *App_Store_Value(uint8_t id) { CHECK(id == SVC_PARAM_TRANSINTVL); return stored_period; }
+char const *App_Store_Value(uint8_t id) {
+#ifdef TEST_BLE_POWER
+    if(id==SVC_PARAM_BLE_SN) { return "NODE0001"; }
+    if(id==SVC_PARAM_BLE_PIN) { return "123456"; }
+    if(id==SVC_PARAM_BLE_UUID) { return APP_CFG_BLE_SERVICE_UUID; }
+    if(id==SVC_PARAM_BLE_DEVNAME || id==SVC_PARAM_BLE_MODEL || id==SVC_PARAM_BLE_BATCH) { return "TEST"; }
+#endif
+#ifdef TEST_MODEM_POWER
+    if(id==SVC_PARAM_BLE_SN) { return "NODE0001"; }
+    if(id==SVC_PARAM_MEASUREMENT_MODE) { return "3"; }
+    if(id==SVC_PARAM_REPORT_MASK) { return "15"; }
+#endif
+    CHECK(id == SVC_PARAM_TRANSINTVL); return stored_period;
+}
 svc_status_t App_Store_SetName(char const *name, char const *value) {
     CHECK(strcmp(name,"transintvl")==0);
     if (store_status != SVC_OK) { return store_status; }
@@ -66,6 +79,7 @@ void DRV_Sensor_Process(void) {
     if (sensor_busy && !sensor_stuck && ++sensor_ticks >= 2U) { sensor_busy=false; sensor_done=true; }
 }
 bool DRV_Sensor_IsReady(void) { return !sensor_busy && !sensor_done; }
+void DRV_Sensor_SetAwake(bool awake) { (void)awake; }
 bool DRV_Sensor_IsDone(void) { return sensor_done; }
 drv_status_t DRV_Sensor_StartSample(void) {
     if (!DRV_Sensor_IsReady()) { return DRV_ERR_BUSY; }
@@ -171,10 +185,10 @@ static void testBle(void) {
     readyBle(&b,&r);
     CHECK(strcmp(BLE_Backend_Command(&bc,4,buffer,sizeof(buffer)),"AT+ADE=0\r\n")==0);
     CHECK(!App_BleRuntime_Process(&r,&b,0)); BLE_Component_Process(&b); CHECK(writes==0U);
-    App_BleRuntime_OpenWindow(&r,0); (void)App_BleRuntime_Process(&r,&b,0); BLE_Component_Process(&b);
+    App_BleRuntime_OpenWindow(&r,&b,0); (void)App_BleRuntime_Process(&r,&b,0); BLE_Component_Process(&b);
     CHECK(strcmp(last_command,"AT+ADE=1\r\n")==0 && b.advert_pending);
     feed("+OK\r\n"); BLE_Component_Process(&b); CHECK(b.advert_enabled);
-    clock_ms=119000; App_BleRuntime_OpenWindow(&r,clock_ms);
+    clock_ms=119000; App_BleRuntime_OpenWindow(&r,&b,clock_ms);
     clock_ms=120001; CHECK(!App_BleRuntime_Process(&r,&b,clock_ms) && r.window_open);
     b.connected=b.authenticated=true;
     CHECK(App_BleRuntime_Process(&r,&b,clock_ms));
@@ -415,7 +429,7 @@ static void testModem(void) {
     char line[MODEM_COMPONENT_URC_MAX]; char const *result;
     struct ModemCommandRequest request;
     readyMl307c(&m);
-    CHECK(b->plan_count==17U && APP_CFG_MODEM_UART_BAUD==115200U);
+    CHECK(b->plan_count==20U && APP_CFG_MODEM_UART_BAUD==115200U);
     CHECK(APP_CFG_MODEM_POWER_CYCLE_ENABLE==0U);
     for(i=0;i<b->plan_count;++i) {
         CHECK(b->plan[i].tolerate==NULL && b->plan[i].post_success_delay_ms==0U);
@@ -431,7 +445,7 @@ static void testModem(void) {
         }
     }
     CHECK(sub && reset);
-    puts("PASS ML307C 17-step DTU plan, command subscription, UART, and soft activation");
+    puts("PASS ML307C 20-step DTU plan with persisted publication cleanup, command subscription, UART and soft activation");
     CHECK(!m.report_requested);
     m.data.temperature_cC=2509; m.data.battery_valid=true; m.data.battery_mV=3670;
     Modem_Component_RequestReport(&m); Modem_Component_Process(&m);
@@ -516,10 +530,16 @@ static void testSessionCheck(void) {
  *  对应 2026-10-14 的用户决定（现场订到第 2 条就被 broker 掐断，见改动日志 `#138`）。 */
 static void testSubscribeSet(void) {
     ModemComponent m; ModemConfig cfg={0};
-    unsigned idx, subscribed = 0U;
+    unsigned idx, subscribed = 0U, published=0U;
     cfg.product_id="test-product"; cfg.device_id="test-device";
     Modem_Component_Init(&m,&mp,&cfg); buildTopics(&m);
     for (idx=0U; idx<(unsigned)MODEM_TOPIC_COUNT; ++idx) {
+        if(m.topic[idx].publish_id) {
+            ++published;
+#if MODEM_COMPONENT_TOPIC_PUBLISH_COMMAND_ONLY != 0U
+            CHECK(idx==MODEM_TOPIC_REPORT || idx==MODEM_TOPIC_COMMAND_REPLY);
+#endif
+        }
         if (m.topic[idx].subscribe_id != 0U) {
             ++subscribed;
 #if (MODEM_COMPONENT_TOPIC_SUBSCRIBE_COMMAND_ONLY != 0U)
@@ -528,6 +548,12 @@ static void testSubscribeSet(void) {
         }
     }
     CHECK(subscribed>=1U);
+    CHECK(m.topic[MODEM_TOPIC_REPORT].publish_id==1U && m.topic[MODEM_TOPIC_COMMAND_REPLY].publish_id==5U);
+#if MODEM_COMPONENT_TOPIC_PUBLISH_COMMAND_ONLY != 0U
+    CHECK(published==2U);
+#else
+    CHECK(published==5U);
+#endif
     CHECK(m.topic[MODEM_TOPIC_COMMAND].registered && m.topic[MODEM_TOPIC_COMMAND].subscribe_id!=0U);
     CHECK(strstr(m.topic[MODEM_TOPIC_COMMAND].name,"/command")!=NULL);
 #if (MODEM_COMPONENT_TOPIC_SUBSCRIBE_COMMAND_ONLY != 0U)
@@ -569,23 +595,22 @@ static void testHistoryWorkflow(void) {
     CHECK(!h.available && h.complete_sequence==0U);
     m.report_requested=false; m.state=MODEM_COMPONENT_FAILED; head.available=true; head.record.sequence=43U; head.backlog=true;
     App_ModemHistory_Head(&h,&head,70000); App_ModemHistory_Process(&h,&m,70000);
-    m.state=MODEM_COMPONENT_READY; App_ModemHistory_Process(&h,&m,80000); CHECK(!m.report_requested);
-    App_ModemHistory_Process(&h,&m,139999); CHECK(!m.report_requested);
-    App_ModemHistory_Process(&h,&m,140000); CHECK(m.report_requested && strstr(m.report_payload,"\"recordId\":\"43\""));
+    m.state=MODEM_COMPONENT_READY; App_ModemHistory_ProcessGated(&h,&m,80000,false); CHECK(!m.report_requested);
+    App_ModemHistory_Process(&h,&m,80001); CHECK(m.report_requested && strstr(m.report_payload,"\"recordId\":\"43\""));
     CHECK(strstr(m.report_payload,"1791865200123"));
-    m.report_requested=false; App_ModemHistory_Published(&h,true,140001); App_ModemHistory_Process(&h,&m,140001);
+    m.report_requested=false; App_ModemHistory_Published(&h,true,80002); App_ModemHistory_Process(&h,&m,80002);
     CHECK(completed_record==43U && completion_requests==2U);
-    head.acknowledged=43U; head.record.sequence=44U; App_ModemHistory_Head(&h,&head,140002);
-    App_ModemHistory_Process(&h,&m,200001); CHECK(!m.report_requested);
-    App_ModemHistory_Process(&h,&m,200002); CHECK(m.report_requested && strstr(m.report_payload,"\"recordId\":\"44\""));
-    m.report_requested=false; App_ModemHistory_Published(&h,true,200003); App_ModemHistory_Process(&h,&m,200003);
+    head.acknowledged=43U; head.record.sequence=44U; App_ModemHistory_Head(&h,&head,80003);
+    App_ModemHistory_Process(&h,&m,140001); CHECK(!m.report_requested);
+    App_ModemHistory_Process(&h,&m,140002); CHECK(m.report_requested && strstr(m.report_payload,"\"recordId\":\"44\""));
+    m.report_requested=false; App_ModemHistory_Published(&h,true,140003); App_ModemHistory_Process(&h,&m,140003);
     CHECK(completed_record==44U && completion_requests==3U);
     head.available=false; head.backlog=false; head.acknowledged=44U; App_ModemHistory_Head(&h,&head,200004);
     App_ModemHistory_Process(&h,&m,260004); CHECK(!m.report_requested);
     head.available=true; head.record.sequence=45U; head.record.timestamp_ms=sample_time+600000U;
     App_ModemHistory_Head(&h,&head,800004); App_ModemHistory_Process(&h,&m,800004);
     CHECK(m.report_requested && strstr(m.report_payload,"\"recordId\":\"45\"") && strstr(m.report_payload,"1791865800123"));
-    puts("PASS store-before-send, failed-send retention, automatic durable removal/backpressure, stable time and 60-second backlog replay");
+    puts("PASS immediate first FIFO, gated send, store-before-send, failure retention, durable removal and subsequent 60-second replay");
     m.report_requested=false; m.runtime_op=MODEM_RUNTIME_NONE;
     m.data.record_id=UINT64_MAX; m.data.timestamp_ms=APP_CFG_TIME_MAX_MS-1U;
     m.data.location_valid=true; m.data.lon_e6=-180000000; m.data.lat_e6=-90000000;
@@ -698,8 +723,14 @@ static void testLocationDiagnostics(void) {
     puts("PASS detailed LBS diagnostics: seven parse cases, CME/timeout, bounded raw line, credential exclusion and old-coordinate retention");
 }
 #endif
+#include "modem_startup_verify_test.c"
+#include "modem_publish_routes_test.c"
 int main(void) {
     testCycle(); testBle(); testUnifiedPeriod(); testReportMask(); testModem(); testSessionCheck(); testSubscribeSet(); testHistoryWorkflow();
+#if MODEM_COMPONENT_BACKEND == MODEM_BACKEND_ML307C
+    testStartupVerify();
+    testPublishRoutes();
+#endif
     testNetworkTime();
 #if (MODEM_COMPONENT_BACKEND == MODEM_BACKEND_ML307C)
     testLocationDiagnostics();

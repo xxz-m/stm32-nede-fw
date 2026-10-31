@@ -63,12 +63,13 @@ typedef struct {
 
 /*--------------------------------------------------------------- 生命周期 */
 /** @brief 初始化软件状态，不发起任何总线事务；片选登记由 BSP_spiInit() 完成。
-*  真正的器件初始化由 DRV_Sensor_Process() 推进；不要在事务未收回时调用本函数。
+*  初始无采样需求，空闲时进入Power Down；SetAwake(true)后由Process推进完整初始化。
+*  不要在事务未收回时调用本函数。
 * @return 当前实现固定返回 DRV_OK；不代表已识别器件
 */
 drv_status_t DRV_Sensor_Init(void);
 
-/** @brief 受理运行时模式1～4；忙或未就绪返回BUSY，调用方稍后重试。
+/** @brief 受理运行时模式1～4；忙或正在初始化返回BUSY，睡眠时仅记录下一模式。
  * 只在无未收取作业/SPI帧时重新走非阻塞初始化，不丢弃任何在途事务。
  * DRV_OK 表示模式已选定；仍须等 IsReady 后才能采样。 */
 drv_status_t DRV_Sensor_SetMode(uint8_t mode);
@@ -78,6 +79,10 @@ uint8_t DRV_Sensor_Mode(void);
 /*! 器件是否已完成上电时序（SW Reset → 3 ms → 设模式 → 使能角度 → 自检）。
 *  @return true = 自检通过、可以取样。 */
 bool DRV_Sensor_IsReady(void);
+/** @brief 整批前请求唤醒，批后请求休眠；Process继续收回在途帧后才切换。 */
+void DRV_Sensor_SetAwake(bool awake);
+/** @brief 最近一条休眠命令已成功发出；不代表已测得器件电流。 */
+bool DRV_Sensor_IsSleeping(void);
 
 /** @brief 推进驱动状态机，必须在 AO 中周期调用；当前推进周期为 20 ms。
 *

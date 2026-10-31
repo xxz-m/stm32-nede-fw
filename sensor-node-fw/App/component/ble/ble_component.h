@@ -112,6 +112,10 @@ typedef struct {
 
 void BLE_Component_Init(BleComponent *, BlePort const *, BleConfig const *, BleParam *, size_t);
 void BLE_Component_Start(BleComponent *);
+/** @brief 仅在调用方完成端口收尾后清空会话；保留配置与Port注入。 */
+void BLE_Component_Stop(BleComponent *);
+/** @brief 组件没有待发送回复、AT命令或未完成的接收帧。 */
+bool BLE_Component_IsIdle(BleComponent const *);
 void BLE_Component_Process(BleComponent *);
 /** @brief 请求广播开关；已连接时不插入 AT，断开后再执行，避免破坏透传。 */
 void BLE_Component_SetAdvertising(BleComponent *, bool enabled);

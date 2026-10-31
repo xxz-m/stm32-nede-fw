@@ -3,7 +3,7 @@
  * 目标：STM32F103RCT6；内核：QP/C 6.9.1 QV；通过 Service 与抽象 Driver 解耦芯片。
  * 上电扫描 CRC 与提交标记后选择最新快照；正文回读、提交、最终回读后才清 dirty。
  * 保存期间的后续编辑保留 dirty；失败保留影子，有限重试后等待下一次编辑。
- * SPI DMA 由周期推进；I2C sink 仅保留兼容诊断，不用于 Flash 完成通知。
+ * 启动只读恢复可由SPI DMA事件推进，周期后备处理超时；写擦保持原等待节奏。
  *===========================================================================*/
 #ifndef APP_STORE_H
 #define APP_STORE_H
@@ -41,6 +41,8 @@ void Store_start(void);
 * @note 在中断上下文运行：只投递事件，不做任何业务。
 */
 void Store_i2cSink(void);
+/** @brief SPI DMA中断通知端，只投事件，启动只读恢复期间生效。 */
+void Store_spiSink(void);
 
 /*! 单例句柄。 */
 extern QActive * const AO_Store;
@@ -94,5 +96,7 @@ void App_Store_Info(AppStoreInfo *out);
 * NOTE (存储关闭时)：`APP_CFG_STORE_ENABLE=0` 时永远返回 true（没有可丢的东西）。
 */
 bool App_Store_IsIdle(void);
+/** @brief 只读查询当前存储事务已结束；不代表RAM排队或dirty已持久化，不用于复位。 */
+bool App_Store_TransactionIdle(void);
 
 #endif /* APP_STORE_H */

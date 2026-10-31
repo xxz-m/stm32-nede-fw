@@ -115,7 +115,7 @@ void DRV_Battery_Process(void) {
     }
     if (++l_bat.count < APP_CFG_BATTERY_AVG_COUNT) { return; }
     if (!l_bat.reference) {
-        /* 电池通道读完就释放 PC1，后面的内部参考转换不需要分压电流。 */
+        /* 电池通道读完就拉低 PC1 关闭分压，内部参考转换不需要分压电流。 */
         BSP_batteryGateSet(false);
         l_bat.reference = true;
         l_bat.count = 0U;
@@ -133,6 +133,10 @@ void DRV_Battery_Process(void) {
         l_bat.diagnostic.voltage_mV = voltage;
         if (vdda < APP_CFG_ADC_VDDA_MIN_MV || vdda > APP_CFG_ADC_VDDA_MAX_MV) {
             fail(DRV_ERR_BUS, "vdda_range"); return;
+        }
+        /* NOTE (断路诊断)：ADC 转换成功不代表分压已开启，零电压不能作为有效电池上传。 */
+        if (voltage == 0U) {
+            fail(DRV_ERR_BUS, "battery_zero"); return;
         }
         if (voltage > APP_CFG_BATTERY_MAX_MV) {
             fail(DRV_ERR_BUS, "battery_range"); return;

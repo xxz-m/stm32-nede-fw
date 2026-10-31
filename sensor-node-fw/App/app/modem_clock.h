@@ -15,4 +15,6 @@ void App_ModemClock_Init(ModemClock *clock);
 bool App_ModemClock_Request(ModemClock *clock,ModemComponent *component);
 /** @brief 增量消费UTC、等待RTC写提交；首次失败按配置周期重试。 */
 void App_ModemClock_Process(ModemClock *clock,ModemComponent *component,uint32_t now);
+/** @brief 收尾时只完成已接受的RTC作业，不新发自动查询。 */
+void App_ModemClock_ProcessGated(ModemClock *,ModemComponent *,uint32_t now,bool allow_request);
 #endif

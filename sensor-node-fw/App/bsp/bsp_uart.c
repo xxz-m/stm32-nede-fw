@@ -16,6 +16,7 @@
 #include "bsp.h"
 
 #include <string.h>
+static bool l_consoleSuspended;
 
 /*--------------------------------------------------------------------------*/
 /* 内部状态                                                                  */
@@ -153,6 +154,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
     bsp_uart_id_t id;
 
     if (huart->Instance == USART1) {
+        if(l_consoleSuspended) { return; }
         if (s_rxSink != (BspUartRxSink)0) {
             s_rxSink(rxByte);
         }
@@ -251,6 +253,27 @@ uint32_t BSP_uartErrorCount(void) {
     return rxErrCount;
 }
 
+bool BSP_uartIdle(void) {
+    return !txBusy && txHead==txTail && rxHead==rxTail &&
+        __HAL_UART_GET_FLAG(&huart1,UART_FLAG_TC)!=RESET &&
+        __HAL_UART_GET_FLAG(&huart1,UART_FLAG_RXNE)==RESET;
+}
+bool BSP_uartStop(bool suspend) {
+    if(suspend) {
+        if(!BSP_uartIdle()) { return false; }
+        l_consoleSuspended=true;
+        (void)HAL_UART_AbortReceive(&huart1);
+        __HAL_UART_DISABLE(&huart1);
+    } else {
+        if(HAL_UART_Init(&huart1)!=HAL_OK) { return false; }
+        __HAL_UART_CLEAR_OREFLAG(&huart1);
+        __HAL_UART_FLUSH_DRREGISTER(&huart1);
+        l_consoleSuspended=false;
+        if(HAL_UART_Receive_IT(&huart1,&rxByte,1U)!=HAL_OK) { return false; }
+    }
+    return true;
+}
+
 /*..........................................................................*/
 void BSP_logFlush(void) {
     uint32_t guard = 0U;
@@ -298,6 +321,7 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
     bsp_uart_id_t id;
 
     if (huart->Instance == USART1) {
+        if(l_consoleSuspended) { return; }
         ++rxErrCount;
         __HAL_UART_CLEAR_OREFLAG(&huart1);
         __HAL_UART_FLUSH_DRREGISTER(&huart1);

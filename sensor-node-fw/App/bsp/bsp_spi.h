@@ -22,12 +22,14 @@ typedef struct {
 bsp_status_t BSP_spiInit(void);
 /** @brief 注册设备配置；只能空闲时调用，拒绝重复 CS 和 SPI 总线引脚。 */
 bsp_status_t BSP_spiDeviceConfigure(BspSpiDevice device, BspSpiConfig const *config);
+/** @brief 主上下文注册设备完成通知；ISR只调用sink投递事件，NULL保留周期轮询。 */
+void BSP_spiSetSink(BspSpiDevice device, void (*sink)(void));
 /** @brief 发起一笔全双工 DMA 事务；同一事务内 CS 始终为低，忙时返回 BUSY。
  * @param tx/rx 发送和接收缓冲，均不得为空；DMA1 通道 2/3 由 SPI1 总线统一持有。
  */
 bsp_status_t BSP_spiTransferStart(BspSpiDevice device, uint8_t const *tx,
                                  uint8_t *rx, uint16_t length);
-/** @brief 检查 DMA 完成/错误/期限；不等待硬件，无中断和回调。
+/** @brief 主上下文收取 DMA 完成/错误/期限；通知ISR不取走或清除事务结果。
  * NOTE (两步完成)：本函数停止已完成的 DMA 并拉高 CS，但仍保留设备所有权；
  * 必须由原设备调用 BSP_spiResult() 取走结果，下一笔事务才能开始。
  */

@@ -635,6 +635,11 @@
               <FilePath>../App/app/app.c</FilePath>
             </File>
             <File>
+              <FileName>app_power.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/app/app_power.c</FilePath>
+            </File>
+            <File>
               <FileName>app_register.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/app/app_register.c</FilePath>
@@ -653,6 +658,11 @@
               <FileName>ble.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/app/ble.c</FilePath>
+            </File>
+            <File>
+              <FileName>ble_power.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/app/ble_power.c</FilePath>
             </File>
             <File>
               <FileName>ble_runtime.c</FileName>
@@ -700,6 +710,11 @@
               <FilePath>../App/app/modem_history.c</FilePath>
             </File>
             <File>
+              <FileName>modem_power.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/app/modem_power.c</FilePath>
+            </File>
+            <File>
               <FileName>modem_report.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/app/modem_report.c</FilePath>
@@ -743,6 +758,11 @@
               <FileName>system.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/app/system.c</FilePath>
+            </File>
+            <File>
+              <FileName>system_power.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/app/system_power.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -850,6 +870,11 @@
               <FilePath>../App/driver/drv_scl3300.c</FilePath>
             </File>
             <File>
+              <FileName>drv_scl3300_power.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/driver/drv_scl3300_power.c</FilePath>
+            </File>
+            <File>
               <FileName>drv_storage.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/driver/drv_storage.c</FilePath>
@@ -863,6 +888,11 @@
               <FileName>drv_w25q32_io.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/driver/drv_w25q32_io.c</FilePath>
+            </File>
+            <File>
+              <FileName>drv_w25q32_power.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/driver/drv_w25q32_power.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -885,6 +915,11 @@
               <FilePath>../App/bsp/bsp_ble_uart.c</FilePath>
             </File>
             <File>
+              <FileName>bsp_clock.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/bsp/bsp_clock.c</FilePath>
+            </File>
+            <File>
               <FileName>bsp_gpio.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/bsp/bsp_gpio.c</FilePath>
@@ -898,6 +933,11 @@
               <FileName>bsp_modem_uart.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/bsp/bsp_modem_uart.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_power.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/bsp/bsp_power.c</FilePath>
             </File>
             <File>
               <FileName>bsp_rtc.c</FileName>
@@ -950,6 +990,16 @@
               <FilePath>../App/component/modem/backend/modem_ml307c.c</FilePath>
             </File>
             <File>
+              <FileName>modem_ml307c_verify.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/component/modem/backend/modem_ml307c_verify.c</FilePath>
+            </File>
+            <File>
+              <FileName>modem_ml307c_verify_parse.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/component/modem/backend/modem_ml307c_verify_parse.c</FilePath>
+            </File>
+            <File>
               <FileName>modem_mn316.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/component/modem/backend/modem_mn316.c</FilePath>
@@ -973,6 +1023,11 @@
               <FileName>modem_component.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/component/modem/modem_component.c</FilePath>
+            </File>
+            <File>
+              <FileName>modem_lifecycle.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/component/modem/modem_lifecycle.c</FilePath>
             </File>
           </Files>
         </Group>

@@ -23,6 +23,10 @@ typedef void (*BspBleRxSink)(void);
 * @note  含模组电源使能（VG6_EN/PB1 拉高）与首次接收装载，返回后链路即待命
 * @note  编号非法（BSP_UART_NONE / BSP_UART_1）时直接返回，不配置任何外设 */
 void BSP_bleUartInit(BlePort *port, bsp_uart_id_t uart);
+/** @brief 软件队列及UART硬件均空闲。 */
+bool BSP_bleUartIdle(void);
+/** @brief 非强制时尾包未清空则拒绝；隔离UART后PB1低关电，保留接收sink。 */
+bool BSP_bleTryPowerOff(bool force);
 
 /** @brief 本端口是否占用该实例。
 * @note  由 bsp_uart.c 的 HAL 公共回调按 huart->Instance 分派调用，中断上下文 */

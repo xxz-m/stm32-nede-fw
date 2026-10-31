@@ -18,6 +18,9 @@ void App_History_RequestHead(void);
 /** @brief 以下仅在Store AO上下文调用；参数日志和历史作业串行。 */
 void App_History_Init(void);
 bool App_History_Busy(void);
+/** @brief 仅Store上下文查询启动只读恢复阶段，写擦与后续队首推进不走加速循环。 */
+bool App_History_Recovering(void);
+/** @brief 冷恢复已启动或终止，且无事务/排队/待交付通知时才空闲。 */
 bool App_History_Idle(void);
 void App_History_Process(void);
 void App_History_Dispatch(QEvt const *);

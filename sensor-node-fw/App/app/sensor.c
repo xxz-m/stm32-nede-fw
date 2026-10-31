@@ -2,6 +2,7 @@
  * 不自行按秒采样、不打印测量数据；通信 AO 按业务周期请求，完整结果按值投递。
  * 初始化和器件恢复仍由 20ms 时间事件推进，禁止等待总线或模组应答。 */
 #include "sensor.h"
+#include "app_power.h"
 #include "app_config.h"
 #include "app_signals.h"
 #include "app_prio.h"
@@ -55,12 +56,22 @@ static void deliver(SensorCycleResult const *r) {
     QACTIVE_POST(AO_Modem, &m->super, &l_sensor);
 #endif
 }
-QState Sensor_state_Idle(Sensor * const me, QEvt const * const e) {
-    (void)me;
+static QState idleHandle(Sensor * const me, QEvt const * const e) {
+    /* 取消/停采不丢在途SPI；空闲仍用原20ms节拍完成收回和休眠。 */
+    if(e->sig==Q_ENTRY_SIG) {
+        QTimeEvt_armX(&me->processEvt,SENSOR_PROCESS_TICKS,SENSOR_PROCESS_TICKS);
+        return Q_HANDLED();
+    }
+    if(e->sig==Q_EXIT_SIG) { QTimeEvt_disarm(&me->processEvt); return Q_HANDLED(); }
+    if(e->sig==SENSOR_PROCESS_SIG) {
+        DRV_Sensor_SetAwake(false); BSP_spiProcess(); DRV_Sensor_Process();
+        if(DRV_Sensor_IsDone()) { DrvSensorSample unused; (void)DRV_Sensor_GetSample(&unused); }
+        return Q_HANDLED();
+    }
     if (e->sig == SYS_SENSOR_START_SIG) { return Q_TRAN(&Sensor_state_Sampling); }
     return Q_SUPER(&QHsm_top);
 }
-QState Sensor_state_Sampling(Sensor * const me, QEvt const * const e) {
+static QState samplingHandle(Sensor * const me, QEvt const * const e) {
     switch (e->sig) {
         case Q_ENTRY_SIG:
             QTimeEvt_armX(&me->processEvt, SENSOR_PROCESS_TICKS, SENSOR_PROCESS_TICKS);
@@ -86,6 +97,37 @@ QState Sensor_state_Sampling(Sensor * const me, QEvt const * const e) {
         default: return Q_SUPER(&QHsm_top);
     }
 }
+/** @brief 不把“没有采样请求”误认为器件已睡；SPI收尾必须继续推进。 */
+#if APP_CFG_STOP_ENABLE != 0U
+static bool quiet(Sensor const *me) {
+    return !me->cycle.active && !me->cycle.pending && !me->cycle.done && DRV_Sensor_IsSleeping();
+}
+#endif
+static QState powerHandle(Sensor *me,QEvt const *e,bool sampling) {
+    /* NOTE (QP内部探测)：查询/INIT无副作用；EXIT只执行原状态的撤销与取消。 */
+    if(e->sig<Q_USER_SIG && e->sig!=Q_ENTRY_SIG) {
+        return sampling?samplingHandle(me,e):idleHandle(me,e);
+    }
+#if APP_CFG_STOP_ENABLE != 0U
+    if(e->sig==SYS_POWER_PREPARE_SIG) {
+        bool ready=quiet(me);
+        if(ready) { (void)QTimeEvt_disarm(&me->processEvt); }
+        App_Power_Vote(e,APP_POWER_SENSOR,ready,false,0U); return Q_HANDLED();
+    }
+    if(e->sig==SYS_POWER_RESUME_SIG) {
+        App_Power_Timer(&me->processEvt,!quiet(me),SENSOR_PROCESS_TICKS);
+        App_Power_Resumed(APP_POWER_SENSOR); return Q_HANDLED();
+    }
+    if(e->sig!=Q_ENTRY_SIG && e->sig!=Q_EXIT_SIG && e->sig!=SENSOR_PROCESS_SIG) { App_Power_Activity(); }
+#endif
+    {
+        QState state=sampling?samplingHandle(me,e):idleHandle(me,e);
+        if(e->sig!=Q_EXIT_SIG) { App_Power_Timer(&me->processEvt,!quiet(me),SENSOR_PROCESS_TICKS); }
+        return state;
+    }
+}
+QState Sensor_state_Idle(Sensor * const me,QEvt const * const e) { return powerHandle(me,e,false); }
+QState Sensor_state_Sampling(Sensor * const me,QEvt const * const e) { return powerHandle(me,e,true); }
 QState Sensor_initial(Sensor * const me, void const * const par) {
     (void)me; (void)par; return Q_TRAN(&Sensor_state_Idle);
 }

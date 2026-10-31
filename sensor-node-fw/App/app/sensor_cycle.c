@@ -25,6 +25,7 @@ void App_SensorCycle_Cancel(SensorCycle *c) {
     DRV_Battery_Cancel();
 #endif
     c->active = false; c->done = false; c->pending = 0U;
+    DRV_Sensor_SetAwake(false);
 }
 /** @brief 单次失败只结束本批，不把上一次的测量伪装成新数据。
  *
@@ -65,6 +66,7 @@ static void collectBattery(SensorCycle *c) {
 }
 void App_SensorCycle_Process(SensorCycle *c) {
     unsigned axis;
+    DRV_Sensor_SetAwake(c->active || c->pending!=0U);
     BSP_spiProcess();
     DRV_Sensor_Process();
 #if APP_CFG_BATTERY_ENABLE != 0U

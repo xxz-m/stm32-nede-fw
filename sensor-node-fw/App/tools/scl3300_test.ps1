@@ -17,7 +17,7 @@ try {
                  (Join-Path $projectRoot 'App\component\modem\backend'),
                  (Join-Path $projectRoot 'App\component\ble'))
     $include += Join-Path $projectRoot 'App\app_command'
-    $sources = @('App\app\sensor_cycle.c', 'App\service\svc_filter.c',
+    $sources = @('App\app\sensor_cycle.c', 'App\service\svc_filter.c', 'App\driver\drv_scl3300_power.c',
                  'App\tools\tests\scl3300_test.c') | ForEach-Object { Join-Path $projectRoot $_ }
     $testExe = Join-Path $taskWorkDir 'scl3300_test.exe'
     $arguments = @('-std=c11','-O2','-Wall','-Wextra','-Werror','-static') +

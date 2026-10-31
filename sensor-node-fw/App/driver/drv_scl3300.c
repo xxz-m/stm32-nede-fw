@@ -35,6 +35,7 @@
 *   单帧完成也不等于整次采样完成，7 个量全部成功后才允许 GetSample() 输出快照。
 *===========================================================================*/
 #include "drv_scl3300.h"
+#include "drv_scl3300_power.h"
 #include "app_config.h"
 #include "bsp.h"
 
@@ -744,6 +745,7 @@ static void SCL_JobStep(void) {
 /*--------------------------------------------------------------- 对外接口 */
 /** @brief 重置软件上下文；仅在启动且无本驱动未收取 SPI 事务时调用，不同步复位硬件。 */
 drv_status_t DRV_Sensor_Init(void) {
+    SCL_Power_Init();
     (void)memset(&l_scl, 0, sizeof(l_scl));
     l_scl.init = SCL_INIT_RESET;
     l_scl.job = SCL_JOB_NONE;
@@ -758,13 +760,15 @@ drv_status_t DRV_Sensor_Init(void) {
 }
 
 bool DRV_Sensor_IsReady(void) {
-    return l_scl.init == SCL_READY;
+    return SCL_Power_Awake() && l_scl.init == SCL_READY;
 }
+void DRV_Sensor_SetAwake(bool awake) { SCL_Power_Want(awake); }
+bool DRV_Sensor_IsSleeping(void) { return SCL_Power_Sleeping(); }
 
 drv_status_t DRV_Sensor_SetMode(uint8_t mode) {
     if (mode < 1U || mode > 4U) { return DRV_ERR_PARAM; }
     if (mode == l_scl.mode) { return DRV_OK; }
-    if (l_scl.init != SCL_READY || l_scl.job != SCL_JOB_NONE || l_scl.frame_pending) {
+    if ((SCL_Power_Awake() && l_scl.init != SCL_READY) || l_scl.job != SCL_JOB_NONE || l_scl.frame_pending) {
         return DRV_ERR_BUSY;
     }
     /* NOTE (模式边界)：复用复位、模式写入、等待、STATUS清除和自检流程。
@@ -781,6 +785,10 @@ uint8_t DRV_Sensor_Mode(void) { return l_scl.mode; }
 /** @brief 推进恢复、初始化或采样其中一小步；调用方须先推进 BSP_spiProcess。 */
 void DRV_Sensor_Process(void) {
     bsp_status_t st;
+    if(!SCL_Power_Process(l_scl.job!=SCL_JOB_RUNNING && !l_scl.frame_pending)) { return; }
+    if(SCL_Power_TakeWoke()) {
+        l_scl.init=SCL_INIT_RESET; l_scl.status_valid=false; l_scl.last_error=DRV_OK;
+    }
     if (l_scl.init == SCL_RECOVER_STATUS) {
         SCL_RecoverStep();
         return;
@@ -816,7 +824,7 @@ void DRV_Sensor_Process(void) {
 
 /** @brief 建立一份新采样作业，首帧由后续 Process 发起；调用方应先取走上次终态结果。 */
 drv_status_t DRV_Sensor_StartSample(void) {
-    if (l_scl.init != SCL_READY) {
+    if (!DRV_Sensor_IsReady()) {
         return DRV_ERR_NODEV;
     }
     if (l_scl.job == SCL_JOB_RUNNING) {

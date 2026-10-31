@@ -117,6 +117,14 @@ void BLE_Component_Init(BleComponent *me, BlePort const *port,
     (void)strcpy(me->mac_address, "unknown");
 }
 
+void BLE_Component_Stop(BleComponent *me) {
+    BLE_Component_Init(me,me->port,me->config,me->params,me->param_count);
+}
+bool BLE_Component_IsIdle(BleComponent const *me) {
+    return !me->command_pending && !me->advert_pending && !me->restart_waiting &&
+        !me->advert_enabled && me->tx_count==0U && me->line_len==0U &&
+        me->rx_frame_len==0U && me->rx_json_len==0U;
+}
 void BLE_Component_Start(BleComponent *me) {
     if ((me == (BleComponent *)0) || (me->port == (BlePort const *)0) ||
         (me->config == (BleConfig const *)0)) return;

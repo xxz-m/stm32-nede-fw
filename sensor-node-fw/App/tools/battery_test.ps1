@@ -19,6 +19,8 @@ try {
                  'App\component\modem\modem_command.c',
                  'App\component\modem\backend\modem_mn316.c',
                  'App\component\modem\backend\modem_ml307c.c',
+                 'App\component\modem\backend\modem_ml307c_verify.c',
+                 'App\component\modem\backend\modem_ml307c_verify_parse.c',
                  'App\component\modem\backend\modem_nt26.c',
                  'App\tools\tests\battery_test.c') | ForEach-Object { Join-Path $projectRoot $_ }
     $testExe = Join-Path $taskWorkDir 'battery_test.exe'
@@ -28,6 +30,20 @@ try {
     if ($LASTEXITCODE -ne 0) { throw '主机测试编译失败' }
     & $testExe
     if ($LASTEXITCODE -ne 0) { throw '电池驱动测试失败' }
+    # 运行真实 BSP，而不是只在 Driver 替身中记录抽象 enabled。
+    foreach ($holdOn in @(0, 1)) {
+        $gpioExe = Join-Path $taskWorkDir ('battery_gpio_' + $holdOn + '.exe')
+        $gpioArguments = @('-std=c11','-O2','-Wall','-Wextra','-Werror','-static',
+                           ('-DAPP_CFG_BATTERY_GATE_HOLD_ON=' + $holdOn)) +
+                         @($include | ForEach-Object { '-I' + $_ }) +
+                         @('-I' + (Join-Path $projectRoot 'Core\Inc')) +
+                         @((Join-Path $projectRoot 'App\driver\drv_battery.c'),
+                           (Join-Path $testRoot 'battery_gpio_test.c'), '-o', $gpioExe)
+        & $Gcc @gpioArguments
+        if ($LASTEXITCODE -ne 0) { throw '电池 GPIO 模型编译失败' }
+        & $gpioExe
+        if ($LASTEXITCODE -ne 0) { throw '电池 GPIO 模型验证失败' }
+    }
 } finally {
     # 删除前核对绝对路径，仅清理本次生成的测试目录。
     if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($taskWorkDir)) -eq $taskTempRoot) {

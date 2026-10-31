@@ -8,7 +8,7 @@ typedef struct {
     SvcHistoryRecord head,pending;
     uint64_t acknowledged, inflight_sequence, complete_sequence;
     uint32_t token,next_send;
-    bool ready,available,backlog,save_pending,append_sent,online,completion_posted;
+    bool ready,available,backlog,save_pending,append_sent,online,completion_posted,paced;
 } ModemHistory;
 /** @brief 初始化本AO状态。 */
 void App_ModemHistory_Init(ModemHistory *);
@@ -18,6 +18,8 @@ void App_ModemHistory_Head(ModemHistory *,HistoryHeadEvt const *,uint32_t now);
 bool App_ModemHistory_Capture(ModemHistory *,ModemMeasurementEvt const *,ModemComponent const *,uint16_t mask);
 /** @brief 排队保存与补传；发送成功后先持久推进队首，再允许发送下一条。 */
 void App_ModemHistory_Process(ModemHistory *,ModemComponent *,uint32_t now);
+/** @brief 保存/完成事件始终推进，allow_send只限制新补传。 */
+void App_ModemHistory_ProcessGated(ModemHistory *,ModemComponent *,uint32_t now,bool allow_send);
 /** @brief 模组发送成功即请求Store移除对应记录；失败保留原记录，不等平台确认。 */
 void App_ModemHistory_Published(ModemHistory *,bool success,uint32_t now);
 #endif

@@ -1,5 +1,35 @@
 # QP/C 6.9.1（QV 内核）接入说明
 
+2026-10-29（#172，用户确认）：APP_CFG_STOP_DEBUG_WINDOW_ENABLE默认0，无任务且原准入满足即STOP；置1恢复开机/PB15唤醒120秒调试窗口，时长宏保留。仅App配置和System逻辑，无IRQ/IOC/集成结构改变。默认0全量L1 0 error/0 warning，Flash136456 B/RAM33128 B、BIN136464 B，L3 114引用/缺失0；主机stop_test.ps1及-DebugWindow均通过4协调/6硬件/1 Node/6队列组。新默认BIN尚未烧录，验收见第14篇§7.8。
+
+2026-10-29（#171，用户确认）：启动只读Flash恢复由SPI DMA完成通知加速，替代旧纯轮询约定。`.ioc`显式启用DMA1_Channel2/3 IRQ优先级5，关闭自动handler生成；入口在bsp_spi_transfer.c，BSP_spiInit重申优先级/使能，App注入Store_spiSink。Core/Qpc不改，RX完成/TX或RX错误只投事件，Sensor仍轮询；原10ms后备、100Hz QP/1kHz HAL保持。生产880扇区模型历史50430→2026ms（非实板），L1 0 error/0 warning、Flash136444 B/RAM33128 B、BIN136448 B；L3 114引用/缺失0、XML/CRLF合法，新增测试BOM1。CubeMX再生成必须保留两IRQ优先级5且不生成重复handler，执行恢复脚本及第14篇§7.7回归；本轮未对工作区再生成Core。
+
+2026-10-29（#170）：认证只读核验按实机CME4反馈/手册示例改为AT+MQTTAUTH=1?；历史启动前及待通知不声明空闲，新增受限频率准备日志。测试history_test.ps1新增-Stop，真实Store冷启动模型尊重撤销定时器。无新增生产源或硬件配置，L3 114引用/缺失0、XML/CRLF/BOM符合；当前L1 0 error/0 warning，Flash135696 B/RAM33112 B、BIN135704 B。实机观察只属于旧#169，#170尚未烧录，验收见第14篇§7.6。
+
+2026-10-29（#169）：发布集合精简为槽1/report和槽5/command/reply，ML307C新增内部SCAN/PRUNE/VERIFY动作，核验11步/完整迁移20步；无新增生产源文件，测试新增modem_publish_routes_test.c不进入MDK。当前全量L1 0 error/0 warning，Flash135468 B/RAM33112 B、BIN135472 B；L3 114引用/缺失0、XML/CRLF合法，新测试中文BOM补1。Core/Drivers/Qpc/IOC/IRQ/时基不改，验收见第14篇§7.5与#169。
+
+2026-10-29（#168）：App首条立即FIFO、后续60秒，4G关电准备历史/本批保存，冷RTC例外先联网校时；无新增源文件/集成配置。当前全量L1：0 error/0 warning，Flash134664 B/RAM33104 B、BIN134672 B；L3 114引用/缺失0、XML/CRLF/BOM符合。以下旧构建尺寸为历史；验收见第14篇§7.4与#168。
+
+2026-10-29（#167）：ML307C新增内部`modem_ml307c_verify.*`及`modem_ml307c_verify_parse.c`，恢复脚本自动纳入Component分组，114引用/缺失0。默认先只读核验持久配置并等通道1在线，一致时跳过配置写入/RESET；失败回退原17步，开关为`APP_CFG_MODEM_STARTUP_VERIFY_ENABLE`。按用户确认正常在线10秒，0D及有界收尾保留。未改Core/Drivers/Qpc/IOC/IRQ/时钟，参数与历史格式不变；验证见第14篇及#167。 当前L1 Flash134096 B/RAM33096 B、BIN134104 B，0 error/0 warning；初次沙箱内armasm启动因DLL重定位失败，沙箱外重新全量编译通过。
+
+## 当前48MHz/STOP接入（2026-10-28，#163）
+
+2026-10-28 #166：周期恢复后的联网预算已修正为先更新电源单调时间再Wake，避免OFF停轮询后用睡前旧时刻建立预算；主机验到下一拍及600ms启动/AT推进。当前L1 Flash127224 B/RAM33096 B，BIN127232 B，0 error/0 warning；以下#165/#164尺寸为历史，本次不改集成配置/Qpc/RTC，实板周期与STOP验收继续见第14篇。
+
+2026-10-28 #165：修复清醒Activity向所有低优先级AO反复广播RESUME导致的队列放大；加入每AO待发/在途位和消费确认，满队列有界重试、确认齐全才允许下一次准备。准备消息改为独立分配/有界投递，部分失败取消，Qpc不改、生产队列未扩大。新增`stop_queue_test.c`按QV最大优先级及实际容量建模，修复前复现Sensor9位置满后的`qf_actq:110`；修复后6组通过，包括100次活动、100次唤醒、满队列恢复/准备与时钟故障回退。最新L1 Flash127212 B/RAM33096 B、BIN127216 B，0 error/0 warning；#164及下方尺寸为历史。运行第14篇§3.4及新队列用例后重新烧录验收。
+
+2026-10-28 #164修正启动顺序：用户实板#163触发`qf_time:400`。QP在ENTRY之前会以0号事件查询父状态，新增电源包装器原先错误地在查询中启动过程定时器。当前四个AO对内部查询/INIT/EXIT只委托原状态，不执行额外电源逻辑；ENTRY及外部业务事件保持原设计。主机替身补0号查询和arm前置条件后，修复前复现Store`sig=196 ctr=1 first=1`，修复后通过。Qpc及48MHz/STOP配置不改；新L1 Flash126720 B/RAM33088 B、BIN126728 B，0 error/0 warning。重新烧录实板确认`actors`与`boot ok`后继续第14篇验收。
+
+用户明确授权并先更新AGENTS §5.2：QV空闲钩子可调用BSP睡眠入口；Qpc源码保持不动，不新增调度器。新增`app_power.*`、`system_power.*`、`bsp_power.*`及`bsp_clock.c`自动纳入工程，共112引用/缺失0。System收集带epoch的AO投票，BSP只持有许可/截止点；按需撤销时间事件，最终在QV原子空闲上下文通过QP公共API及硬件复核后STOP。
+
+实际用本机STM32CubeMX在临时工程生成并比对，回填`SystemClock_Config`的PLL×6/Flash等待1、GPIO初始化和引脚宏；原USER CODE逐块保留。`.ioc`为48MHz/ADC除4、PB15双边沿及RTC_Alarm优先级5；必须保留`SH.GPXTI15.0=GPIO_EXTI15`和`ConfNb=1`。两唤醒IRQ禁用自动handler生成，由BSP提供强入口，已在第二次干净生成中确认无重复ISR。Core仅含CubeMX生成差异，自研睡眠代码全部在App。
+
+再生成后运行`powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/apply_qp_to_keil.ps1`，核对XML/CRLF/BOM和112引用，再做Keil全量编译及第14篇§3.4回归。SysTick运行100Hz、TIM1运行1kHz，STOP时暂停；唤醒有界恢复48MHz并补偿单调毫秒，不补发睡眠QP节拍。`APP_CFG_STOP_ENABLE=0`为48MHz普通WFI回退，两配置均实编译0 error/0 warning；最终BIN为默认1。未烧录/测电流。
+
+2026-10-17阶段B（#159）：新增`App/app/ble_power.*`、`App/driver/drv_scl3300_power.*`和`drv_w25q32_power.*`，恢复脚本自动收录，无需手改工程组。当前108引用/缺失0，中文C/H/PS1补BOM；Core/Drivers/Qpc、IOC/IRQ/SysTick/TIM1均未改，MCU继续WFI。Sensor停采态仍用原20ms节拍取回在途SPI并进入睡眠；Ble空闲关闭PB1，BSP隔离PA2/3，按键恢复引脚/波特率/接收和sink。CubeMX再生成后仍执行恢复脚本、Keil L1及`workflow_test.ps1 -Backend ML307C -Devices`，实际结果见#159及第14篇；这不是STOP接入。
+
+2026-10-17 PB8 EN（#157）：用户确认当前ML307C-DTU 6脚EN直连PB8/`NB_RESET`，低/悬空通电、高断电。`.ioc`登记PB8=`GPIO_Output`、`MODEM_CORE_EN`、初始`GPIO_PIN_SET`，BSP启动先PB9高再PB8低，关闭先EN高再PB9低；不手改现有Core生成GPIO，BSP在4G收发启用前接管。将来CubeMX再生成应保留PB8初始高，不增加默认复位脉冲；历史旧板PB8不配置说明不用于当前板。运行恢复脚本保持CRLF/105引用/缺失0，再做Keil L1及`workflow_test.ps1 -Backend ML307C -Power`。MCU WFI、IRQ和时基不变。
+
 > **2026-09-20 业务串口对调 + 实例参数化**：按实机接线，**BLE 改走 `USART2`（PA2/PA3）、4G 模组走 `USART3`（PB10/PB11）**。两个业务端口的实例不再硬编码在 BSP 里，改为装配时注入：`APP_CFG_BLE_UART_ID` / `APP_CFG_MODEM_UART_ID` → `BSP_bleUartInit(port, id)` / `BSP_modemUartInit(port, id)`，HAL 公共回调按 `huart->Instance` 翻成 `bsp_uart_id_t` 后分派。另：补上 **USART1 接收错误恢复**（原先 ORE 后不再重装，会静默失收），并把两个模组的电源使能配成推挽输出拉高——BLE 的 `VG6_EN`(PB1) 与 4G 的 `MN316_EN`(PB9)；4G 的复位脚 `NB_RESET`(PB8) 按用户决定保持悬空。4G 侧随后开回（**MN316**，AT 口 9600），即本轮发布态为 BLE + 4G 双开。
 >
 > **2026-09-14 通信组件接入**：工程新增 `App/component/` 与 `AO_Ble`。`apply_qp_to_keil.ps1` 会递归发现 Component 的源码和头目录并建立 `Component` 分组；当时 VG6328 配在 USART3/PB10/PB11，IRQ 优先级 5（**该接线已被 2026-09-20 的对调取代**）。新增文件或 CubeMX 再生成后仍按第十章运行恢复脚本。
@@ -162,13 +192,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File App\tools\apply_qp_to_keil.p
 
 ## 电池 ADC 再生成说明（2026-10-12）
 
-PC1 默认模拟输入（高阻）、PC0=ADC1_IN10 与 ADCPCLK2_DIV6=12MHz 已写入 `.ioc`。当前运行期 ADC/开关由 `App/bsp/bsp_adc.*` 初始化，未手改生成的 Core 或 HAL，也不依赖 HAL_ADC 模块开关。内部 VREFINT 通道由 BSP 按需开启，完成作业后关闭 ADC/VREFINT。
+PC1 默认模拟输入（高阻）、PC0=ADC1_IN10 与 ADCPCLK2_DIV6=12MHz 已写入 `.ioc`。2026-10-28 用户确认已实装 Q5，运行期由 `App/bsp/bsp_adc.*` 接管 PC1 为高有效推挽输出：采样高、结束/失败/取消低；复位高阻期间 R14 下拉 Q5 基极。`.ioc` 初态仍适用，无需修改 Core 或 HAL，也不依赖 HAL_ADC 模块开关。内部 VREFINT 通道由 BSP 按需开启，完成作业后关闭 ADC/VREFINT。运行 `powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/battery_test.ps1` 验证真实 BSP 高有效及零电压拒绝，上板电气验证见资源文档。
 PB15 按键已登记为 `GPIO_Input`、`GPIO_NOPULL`（外部硬件上拉）。运行期由 `bsp_gpio.*` 初始化，Driver 仅做消抖；App 复用 Modem 的周期事件扫描并映射业务信号，未新增 Core 修改或 EXTI。新增源文件后运行工程恢复脚本，再执行 `button_test.ps1` 与 Keil L1。
 CubeMX 再生成时可能生成 ADC 初始化文件；保留生成流程，运行期仍由 BSP 在启动后登记并管理电池 ADC，禁止同时从其他 AO 发起 ADC1 事务。跑 `apply_qp_to_keil.ps1` 自动同步新增 Driver/BSP 文件及中文 BOM，检查 XML/缺失引用，再做 L1 编译和 L5 测量。
 
 恢复脚本写回前统一 `.uvprojx` 为 CRLF；即使原工程已有混合换行也会修正。验证时重复执行两遍，第二遍应显示「无需修改」，再检查 XML 与引用缺失数。
 
 ## RTC与历史队列再生成（2026-10-17）
+
+2026-10-17阶段A（#156）：新增`App/app/modem_power.c/h`与`App/component/modem/modem_lifecycle.c`，继续由既有AO_Modem装配，不新增AO/IRQ或修改QP时基。`App/bsp/bsp_modem_uart.c`管理运行期PB9和UART引脚关闭/恢复；不在Core生成文件新增状态机。再生成后运行下述恢复脚本自动收录源码，确认105引用、缺失0及工程XML/CRLF，再做Keil L1和`workflow_test.ps1 -Backend ML307C -Power`。SCL/Flash/BLE省电与STOP仍未接入，WFI钩子保持不变。
 
 `.ioc` 登记PC14/PC15、LSEState=RCC_LSE_ON、RTCClockSelection=RCC_RTCCLKSOURCE_LSE及RTCFreq_Value=32768。RTC计数器由 `App/bsp/bsp_rtc.c` 独占，BSP_init启动非阻塞LSE/RSF/RTOFF同步；不添加会在每次启动重置日期的CubeMX RTC默认SetTime/SetDate。再生成时保持RTC时间设置归BSP管理，核对SystemClock_Config未重置后备域；SysTick/TIM1与IRQ配置不变。芯片计数器/分频读取与写入顺序参考 [ST RM0008 §18](https://www.st.com/resource/en/reference_manual/rm0008-stm32f101xx-stm32f102xx-stm32f103xx-advanced-arm-based-32-bit-mcus-stmicroelectronics.pdf)。
 

@@ -20,6 +20,7 @@
 * 跨 AO 交互统一用全局段信号（SYS_SENSOR_*），并投递到 AO_Sensor 的队列。
 *===========================================================================*/
 #include "node.h"
+#include "app_power.h"
 #include "app_signals.h"
 #include "app_prio.h"
 #include "bsp.h"
@@ -215,6 +216,17 @@ QState Node_state_Active(Node * const me, QEvt const * const e) {
     QState status;
 
     switch (e->sig) {
+#if APP_CFG_STOP_ENABLE != 0U
+        case SYS_POWER_PREPARE_SIG:
+            /* 已收到睡眠准备；完整命令同步执行完，残行不能跨睡眠拼接。 */
+            if(BSP_uptimeMs()-me->lastRxMs<APP_CFG_SYSTEM_PROCESS_PERIOD_MS) {
+                App_Power_Vote(e,APP_POWER_NODE,false,false,0U); return Q_HANDLED();
+            }
+            me->lineLen=0U; me->lineOverflow=false; SVC_At_Init(&me->at);
+            App_Power_Vote(e,APP_POWER_NODE,BSP_uartIdle(),false,0U);
+            return Q_HANDLED();
+        case SYS_POWER_RESUME_SIG: App_Power_Resumed(APP_POWER_NODE); return Q_HANDLED();
+#endif
         case Q_ENTRY_SIG: {
             /* 参数命令的自助提示（ASCII English，见 AGENTS.md 5.2）。
             * 这几行是现场唯一的「命令清单」，改命令时同步更新它们与
@@ -232,6 +244,8 @@ QState Node_state_Active(Node * const me, QEvt const * const e) {
         }
         case NODE_RX_BYTE_SIG: {
             uint8_t b;
+            me->lastRxMs=BSP_uptimeMs();
+            App_Power_Activity();
             status = Q_HANDLED();
             while (BSP_uartRxGet(&b)) {
                 ++me->cmds;
@@ -275,6 +289,7 @@ void Node_ctor(void) {
     me->lineOverflow = false;
     me->seq  = 0U;
     me->cmds = 0U;
+    me->lastRxMs=BSP_uptimeMs();
 }
 
 /*..........................................................................*/

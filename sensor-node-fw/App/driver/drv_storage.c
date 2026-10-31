@@ -10,6 +10,12 @@ DrvStorageGeometry DRV_Storage_Geometry(void) {
 }
 /** @brief 推进后端状态机。 */
 void DRV_Storage_Process(void) { DRV_W25Q32_Process(); }
+/** @brief 保留芯片BUSY、上电和共享总线等待的让出边界。 */
+bool DRV_Storage_NeedsDelay(void) { return DRV_W25Q32_NeedsDelay(); }
+/** @brief 只有存储所有者可以设置空闲意图，后端负责安全睡眠。 */
+void DRV_Storage_SetIdle(bool idle) { DRV_W25Q32_SetIdle(idle); }
+/** @brief 当前后端是否完成进入深睡。 */
+bool DRV_Storage_IsSleeping(void) { return DRV_W25Q32_IsSleeping(); }
 /** @brief 异步探测器件。 */
 drv_status_t DRV_Storage_ProbeStart(void) { return DRV_W25Q32_Start(W25_PROBE, 0U, 0, 0, 0U); }
 /** @brief 异步连续读。 */

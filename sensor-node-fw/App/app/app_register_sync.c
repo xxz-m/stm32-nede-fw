@@ -19,6 +19,10 @@ SvcRegisterStatus App_RegisterSync_Read(void *context,uint8_t address,uint16_t *
         *out=(uint16_t)(c->snapshot->history_acked>>((11U-address)*16U)); return SVC_REG_OK;
     }
     if(address==0x30U) { *out=c->time_valid?1U:0U; return SVC_REG_OK; }
+    if(address==0x0DU) {
+        if(c->source!=APP_COMMAND_SOURCE_MODEM || !c->snapshot || !c->snapshot->online_remaining) { return SVC_REG_XX; }
+        *out=c->snapshot->online_remaining(c->snapshot->online_context); return SVC_REG_OK;
+    }
     if(address==0x0CU) {
         if(c->source!=APP_COMMAND_SOURCE_MODEM || !c->snapshot) { return SVC_REG_XX; }
         *out=c->snapshot->time_sync_status; return SVC_REG_OK;
@@ -40,6 +44,11 @@ SvcRegisterStatus App_RegisterSync_Write(void *context,uint8_t address,uint16_t 
     }
     if(address>=4U && address<=7U) { return c->time_status; }
     if(address>=8U && address<=11U) { return c->ack_status; }
+    if(address==0x0DU) {
+        if(c->source!=APP_COMMAND_SOURCE_MODEM) { return SVC_REG_NP; }
+        return c->snapshot && c->snapshot->online_hold &&
+            c->snapshot->online_hold(c->snapshot->online_context,value)?SVC_REG_OK:SVC_REG_SE;
+    }
     if(address==0x0CU) {
         if(value!=1U) { return SVC_REG_OV; }
         if(c->source!=APP_COMMAND_SOURCE_MODEM) { return SVC_REG_NP; }

@@ -9,7 +9,14 @@ bool App_Store_ConfigResolved(void) { return STORE_instance.resolved; }
 bool App_Store_IsIdle(void) {
     Store const *me = &STORE_instance;
     if (me->phase == STORE_DISABLED) { return true; }
-    return me->resolved && !me->param.dirty && me->phase == STORE_READY && !App_Store_ScanBusy() && App_History_Idle();
+    /* 无介质时不会发起历史恢复，不能因未启动历史而永久阻止空闲。 */
+    return me->resolved && !me->param.dirty && me->phase == STORE_READY && !App_Store_ScanBusy() &&
+        (!me->present || App_History_Idle());
+}
+bool App_Store_TransactionIdle(void) {
+    Store const *me=&STORE_instance;
+    return me->resolved && (me->phase==STORE_READY || me->phase==STORE_DISABLED) &&
+        !App_Store_ScanBusy() && !App_History_Busy();
 }
 /** @brief 修改影子并通知 AO；保存途中编辑以 edit_seq 区分，失败后下一次编辑允许重试。 */
 svc_status_t App_Store_SetName(char const *name, char const *value) {

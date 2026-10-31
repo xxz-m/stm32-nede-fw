@@ -114,6 +114,10 @@ int main(void) {
     diagnostic = DRV_Battery_GetDiagnostic();
     CHECK(diagnostic.vdda_mV == 98280U && diagnostic.voltage_mV == 125088U);
     reset(); bat_raw = 4095U; expectFailure(DRV_ERR_BUS, "battery_range");
+    reset(); bat_raw = 0U; expectFailure(DRV_ERR_BUS, "battery_zero");
+    diagnostic = DRV_Battery_GetDiagnostic();
+    CHECK(diagnostic.raw == 0U && diagnostic.vref_raw == 1489U);
+    CHECK(diagnostic.voltage_mV == 0U && diagnostic.bat_count == 4U && diagnostic.ref_count == 4U);
     reset(); bat_raw = 5000U; expectFailure(DRV_ERR_BUS, "raw_range");
     CHECK(DRV_Battery_GetDiagnostic().raw == 5000U);
     reset(); ref_raw = 5000U; expectFailure(DRV_ERR_BUS, "raw_range");
@@ -123,7 +127,7 @@ int main(void) {
     diagnostic = DRV_Battery_GetDiagnostic();
     CHECK(strcmp(diagnostic.reason, "none") == 0 && diagnostic.raw == 0U && diagnostic.ref_count == 0U);
     DRV_Battery_Cancel();
-    puts("PASS ADC timeout/IO/zero VREF/range errors and gate release");
+    puts("PASS ADC timeout/IO/zero VREF/zero battery/range errors and gate release");
 
     reset(); stuck = true; expectFailure(DRV_ERR_TIMEOUT, "job_timeout");
     reset(); busy = true; expectFailure(DRV_ERR_TIMEOUT, "job_timeout");

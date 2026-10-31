@@ -17,6 +17,7 @@
 #include "modem.h"
 #include "store.h"
 #include "system.h"
+#include "app_power.h"
 #include "bsp.h"
 /* 说明：本模块不展开任何 QP 断言宏（只用 QACTIVE_START，它在各 AO 的 _start()
 * 里），因此不需要 Q_DEFINE_THIS_MODULE，见 AGENTS.md 第 5.2 节。
@@ -36,6 +37,8 @@ void App_start(void) {
         HistoryAppendEvt history_append;
         HistoryHeadEvt history_head;
         HistoryAckEvt history_ack;
+        AppPowerRequestEvt power_request;
+        AppPowerVoteEvt power_vote;
         NodeMeasurementEvt node;
 #if (APP_CFG_BLE_ENABLE != 0)
         BleMeasurementEvt ble;
@@ -59,6 +62,10 @@ void App_start(void) {
     /* I2C 完成回调同理：中断里只投递事件，存储状态机由 AO_Store 推进。
     * 存储功能关闭时也注册（不会有人发起传输，回调不会被调用）。 */
     BSP_i2cSetSink(Store_i2cSink);
+    /* Flash DMA ISR只唤醒Store，启动读恢复阶段之外仍保留原周期推进。 */
+#if APP_CFG_STORE_DMA_SCAN_ENABLE != 0U
+    BSP_spiSetSink(BSP_SPI_FLASH,Store_spiSink);
+#endif
 
     /* 构造：只做成员与时间事件的初始化。
     * NOTE (顺序)：Store_ctor() 必须最先——它把参数影子填成编译期默认值，

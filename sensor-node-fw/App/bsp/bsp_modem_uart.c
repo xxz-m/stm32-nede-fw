@@ -51,6 +51,49 @@ static volatile uint16_t l_txTail;
 static volatile uint16_t l_txChunk;
 static volatile bool l_txBusy;
 static BspModemRxSink l_sink;
+static volatile bool l_enabled;
+static volatile uint32_t l_txPut,l_txStarted,l_txDone,l_txStartErrors;
+static volatile uint8_t l_txLastStatus;
+
+/** @brief 当前ML307C板PB8直连6脚EN，低通电/高断电；预装电平再切输出避免毛刺。 */
+static void modemCoreEnable(bool on) {
+#if APP_CFG_MODEM_CORE_EN_ENABLE != 0U
+    GPIO_InitTypeDef gpio={0};
+    gpio.Pin=GPIO_PIN_8; gpio.Mode=GPIO_MODE_OUTPUT_PP;
+    gpio.Pull=GPIO_NOPULL; gpio.Speed=GPIO_SPEED_FREQ_LOW;
+    /* NOTE (2026-10-17用户手册)：NB_RESET是网络名，此脚不是复位脉冲或PWRKEY。 */
+    HAL_GPIO_WritePin(GPIOB,GPIO_PIN_8,on?GPIO_PIN_RESET:GPIO_PIN_SET);
+    HAL_GPIO_Init(GPIOB,&gpio);
+#else
+    (void)on;
+#endif
+}
+
+/** @brief 电源关闭时两脚高阻无上拉，恢复时重建TX复用和RX输入。 */
+static void modemPins(bool on) {
+    GPIO_InitTypeDef gpio={0};
+    GPIO_TypeDef *port=l_uartId==BSP_UART_2?GPIOA:GPIOB;
+    uint32_t tx=l_uartId==BSP_UART_2?GPIO_PIN_2:GPIO_PIN_10;
+    uint32_t rx=l_uartId==BSP_UART_2?GPIO_PIN_3:GPIO_PIN_11;
+    gpio.Pin=on?tx:(tx|rx); gpio.Mode=on?GPIO_MODE_AF_PP:GPIO_MODE_ANALOG;
+    gpio.Pull=GPIO_NOPULL; gpio.Speed=GPIO_SPEED_FREQ_HIGH; HAL_GPIO_Init(port,&gpio);
+    if(on) { gpio.Pin=rx; gpio.Mode=GPIO_MODE_INPUT; gpio.Pull=GPIO_PULLUP; HAL_GPIO_Init(port,&gpio); }
+}
+bool BSP_modemUartIdle(void) {
+    return !l_enabled || (!l_txBusy && l_txHead==l_txTail && l_rxHead==l_rxTail &&
+        __HAL_UART_GET_FLAG(l_uart,UART_FLAG_TC)!=RESET && __HAL_UART_GET_FLAG(l_uart,UART_FLAG_RXNE)==RESET);
+}
+bool BSP_modemTryPowerOff(bool force) {
+    uint32_t mask=__get_PRIMASK(); bool idle;
+    __disable_irq(); idle=BSP_modemUartIdle();
+    if(!force && !idle) { __set_PRIMASK(mask); return false; }
+    l_enabled=false;
+    if(l_uart) { (void)HAL_UART_Abort(l_uart); __HAL_UART_DISABLE(l_uart); modemPins(false); }
+    l_rxHead=l_rxTail=0U; l_txHead=l_txTail=0U; l_txBusy=false; l_txChunk=0U;
+    modemCoreEnable(false);
+    HAL_GPIO_WritePin(GPIOB,GPIO_PIN_9,GPIO_PIN_RESET);
+    __set_PRIMASK(mask); return true;
+}
 
 /*--------------------------------------------------------------------------*/
 /* 实例解析                                                                  */
@@ -109,8 +152,11 @@ static void modemRxPullUp(void) {
 /*--------------------------------------------------------------------------*/
 static void txKick(void) {
     uint16_t length;
+    uint32_t mask=__get_PRIMASK(),status;
+    __disable_irq();
 
-    if (l_txBusy || (l_txHead == l_txTail) || (l_uart == (UART_HandleTypeDef *)0)) {
+    if (!l_enabled || l_txBusy || (l_txHead == l_txTail) || (l_uart == (UART_HandleTypeDef *)0)) {
+        __set_PRIMASK(mask);
         return;
     }
     /* 本次只发「从尾部到环尾」这一段，回绕的剩余部分由 TxCplt 继续推进。 */
@@ -121,10 +167,14 @@ static void txKick(void) {
     }
     l_txChunk = length;
     l_txBusy = true;
-    if (HAL_UART_Transmit_IT(l_uart, &l_txRing[l_txTail], length) != HAL_OK) {
+    status=(uint32_t)HAL_UART_Transmit_IT(l_uart, &l_txRing[l_txTail], length);
+    l_txLastStatus=(uint8_t)status;
+    if (status != HAL_OK) {
         l_txBusy = false;   /* 启动失败：数据留在队列里，计数后下次再试 */
+        l_txChunk=0U; ++l_txStartErrors;
         ++l_errorCount;
-    }
+    } else { l_txStarted+=length; }
+    __set_PRIMASK(mask);
 }
 
 /** @brief 发送缓冲剩余空间（保留一个空位用于区分空/满）。 */
@@ -139,16 +189,17 @@ static uint16_t txFree(void) {
 static modem_port_status_t portWrite(void *context, uint8_t const *data, size_t len) {
     uint16_t head;
     size_t index;
+    uint32_t mask;
 
     (void)context;
-    if ((data == (uint8_t const *)0) || (len == 0U)) {
+    if (!l_enabled || (data == (uint8_t const *)0) || (len == 0U)) {
         return MODEM_PORT_ERROR;
     }
     /* 先问空间再整包入队：Port 契约要求「要么整包接受、要么 BUSY」，
      * 只收一半会让 AT 命令残缺，比直接返回忙更难排查。 */
-    __disable_irq();
+    mask=__get_PRIMASK(); __disable_irq();
     if (len > txFree()) {
-        __enable_irq();
+        __set_PRIMASK(mask);
         return MODEM_PORT_BUSY;
     }
     head = l_txHead;
@@ -157,7 +208,8 @@ static modem_port_status_t portWrite(void *context, uint8_t const *data, size_t 
         head = (uint16_t)((head + 1U) & (APP_CFG_MODEM_TX_RING_SIZE - 1U));
     }
     l_txHead = head;
-    __enable_irq();
+    l_txPut+=(uint32_t)len;
+    __set_PRIMASK(mask);
     txKick();
     return MODEM_PORT_OK;
 }
@@ -169,9 +221,11 @@ static size_t portRead(void *context, uint8_t *out, size_t cap) {
     size_t count = 0U;
 
     (void)context;
-    if (l_uart == (UART_HandleTypeDef *)0) {
+    if (!l_enabled || l_uart == (UART_HandleTypeDef *)0) {
         return 0U;
     }
+    /* HAL_BUSY等临时失败保留整包；即使没有下一条命令，也由组件周期读入口重试。 */
+    txKick();
     /* 上电后或出错后接收链路可能没在跑，这里顺手把它拉起来，避免永久收不到数据。 */
     if (l_uart->RxState != HAL_UART_STATE_BUSY_RX) {
         __HAL_UART_CLEAR_OREFLAG(l_uart);
@@ -203,8 +257,8 @@ static void portTrace(void *context, char const *text) {
 *   同一引脚——本函数是幂等的，重复配置无害。
 * NOTE (电平)：低电平会把模组断电，现象是收不到任何字节且 uart_err = 0，属最难判读的
 *   静默故障，所以这里显式拉高而不是依赖复位默认值。
-* NOTE (复位脚 NB_RESET/PB8)：按用户 2026-09-20 的决定**不配置**——三极管极性尚未确认，
-*   配错会把模组一直摁在复位态。断电重启由电源脚 PB9 完成，不需要 PB8。 */
+* NOTE (当前板EN)：PB8直连ML307C核心板6脚，低通电/高断电；先开PB9供电，再拉低PB8。
+*   该控制仅对已确认的ML307C板启用，旧后端不借用未知的复位脚。 */
 static void modemPowerEnable(void) {
     GPIO_InitTypeDef gpio = {0};
 
@@ -214,6 +268,7 @@ static void modemPowerEnable(void) {
     gpio.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_Init(GPIOB, &gpio);
     HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_SET);
+    modemCoreEnable(true);
 }
 
 /*..........................................................................*/
@@ -230,7 +285,7 @@ void BSP_modemPowerSet(bool on) {
         modemPowerEnable();
     }
     else {
-        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_RESET);
+        (void)BSP_modemTryPowerOff(true);
     }
 }
 
@@ -252,6 +307,7 @@ void BSP_modemUartInit(ModemPort *port, bsp_uart_id_t uart) {
     l_txTail = 0U;
     l_txChunk = 0U;
     l_txBusy = false;
+    l_txPut=l_txStarted=l_txDone=l_txStartErrors=0U; l_txLastStatus=0U;
     l_overflow = 0U;
     l_errorCount = 0U;
     l_rxCount = 0U;
@@ -280,7 +336,9 @@ void BSP_modemUartInit(ModemPort *port, bsp_uart_id_t uart) {
     /* NOTE (必须在 HAL_UART_Init() 之后)：若本次是**首次**初始化，MspInit 会把 RX 重新配成
      *   NOPULL，先配的上拉会被覆盖掉。放在这里保证无论如何都是上拉生效。 */
     modemRxPullUp();
-
+    modemPins(true);
+    __HAL_UART_CLEAR_OREFLAG(l_uart); __HAL_UART_FLUSH_DRREGISTER(l_uart);
+    l_enabled=true;
     (void)HAL_UART_Receive_IT(l_uart, &l_rxByte, 1U);
     port->context = l_uart;
     port->write = &portWrite;
@@ -290,7 +348,7 @@ void BSP_modemUartInit(ModemPort *port, bsp_uart_id_t uart) {
 }
 
 bool BSP_modemUartIsInstance(bsp_uart_id_t uart) {
-    return (uart != BSP_UART_NONE) && (uart == l_uartId);
+    return l_enabled && (uart != BSP_UART_NONE) && (uart == l_uartId);
 }
 
 void BSP_modemUartSetSink(BspModemRxSink sink) {
@@ -302,7 +360,7 @@ void BSP_modemUartSetSink(BspModemRxSink sink) {
 /*--------------------------------------------------------------------------*/
 void BSP_modemUartRxComplete(void) {
     uint16_t next = (uint16_t)((l_rxHead + 1U) & (APP_CFG_MODEM_RX_RING_SIZE - 1U));
-
+    if(!l_enabled) { return; }
     if (next == l_rxTail) {
         ++l_overflow;          /* 队列满：静默丢弃新字节，绝不阻塞中断 */
     } else {
@@ -317,12 +375,15 @@ void BSP_modemUartRxComplete(void) {
 }
 
 void BSP_modemUartTxComplete(void) {
+    if(!l_enabled || !l_txBusy) { return; }
+    l_txDone+=l_txChunk;
     l_txTail = (uint16_t)((l_txTail + l_txChunk) & (APP_CFG_MODEM_TX_RING_SIZE - 1U));
-    l_txBusy = false;
+    l_txBusy = false; l_txChunk=0U;
     txKick();                  /* 还有待发数据就继续推进 */
 }
 
 void BSP_modemUartError(void) {
+    if(!l_enabled) { return; }
     ++l_errorCount;
     __HAL_UART_CLEAR_OREFLAG(l_uart);
     __HAL_UART_FLUSH_DRREGISTER(l_uart);
@@ -334,6 +395,33 @@ uint32_t BSP_modemOverflowCount(void) {
 }
 
 /*..........................................................................*/
+/** @brief 快照不启动发送、不清计数；关闭后仍可观察本轮完成进度。 */
+void BSP_modemTxDiag(BspModemTxDiag *out) {
+    uint32_t mask;
+    if(!out) { return; }
+    mask=__get_PRIMASK(); __disable_irq();
+    out->put=l_txPut; out->started=l_txStarted; out->done=l_txDone; out->start_errors=l_txStartErrors;
+    out->queued=(uint16_t)((l_txHead-l_txTail)&(APP_CFG_MODEM_TX_RING_SIZE-1U));
+    out->busy=(uint8_t)l_txBusy; out->last_status=l_txLastStatus;
+    out->hal_state=0U; out->hal_left=0U; out->tx_cfg=0U; out->tx_level=0U; out->remap=0U;
+    if(l_uart) {
+        out->hal_state=(uint32_t)l_uart->gState; out->hal_left=l_uart->TxXferCount;
+        /* 默认USART3在PB10/11，USART2在PA2/3；只报告重映射，不擅自修改既有配置。 */
+        out->tx_cfg=(uint8_t)(((l_uartId==BSP_UART_2?GPIOA->CRL:GPIOB->CRH)>>8U)&15U);
+        out->tx_level=(uint8_t)(((l_uartId==BSP_UART_2?GPIOA->IDR>>2U:GPIOB->IDR>>10U))&1U);
+        out->remap=(uint8_t)(l_uartId==BSP_UART_2?((AFIO->MAPR>>3U)&1U):((AFIO->MAPR>>4U)&3U));
+    }
+    __set_PRIMASK(mask);
+}
+/** @brief 只读快照，区分软件输出低、配置被改与输出高却被外部拉低。 */
+void BSP_modemPowerDiag(BspModemPowerDiag *out) {
+    if(out==(BspModemPowerDiag *)0) { return; }
+    out->crh=0U; out->odr=0U; out->idr=0U;
+    out->clock_enabled=(RCC->APB2ENR & RCC_APB2ENR_IOPBEN)!=0U;
+    if(out->clock_enabled) {
+        out->crh=GPIOB->CRH; out->odr=GPIOB->ODR; out->idr=GPIOB->IDR;
+    }
+}
 void BSP_modemUartDiag(BspModemDiag *out) {
     IRQn_Type irq;
 

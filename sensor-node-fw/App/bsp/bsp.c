@@ -26,7 +26,7 @@ void Q_onAssert(char const * const module, int loc);
 /* 时间基准                                                                  */
 /*--------------------------------------------------------------------------*/
 uint32_t BSP_uptimeMs(void) {
-    return (uint32_t)HAL_GetTick(); /* 时基为 TIM1 的 1 ms 计数 */
+    return (uint32_t)HAL_GetTick()+BSP_powerElapsedMs();
 }
 
 void BSP_systemReset(void) {
@@ -60,12 +60,11 @@ void QF_onCleanup(void) {
 * QV_CPU_SLEEP() 正是这样做的：先置 PRIMASK，再执行 WFI，最后恢复中断使能，
 * 因此唤醒用的那次中断不会丢。
 *
-* 注意：HAL 时基跑在 TIM1 上（1 ms 一次中断），所以即使应用完全空闲，CPU
-* 也至少每 1 ms 被唤醒一次。若需要更深的睡眠，请延长 TIM1 周期或在进入低
-* 功耗模式前关掉 HAL 时基。
+* BSP在App许可、时间事件及真实硬件全空闲时暂停时基并进入STOP；
+* 任一条件不成立保留原WFI。睡醒恢复时钟后才开放业务中断。
 */
 void QV_onIdle(void) {
-    QV_CPU_SLEEP();
+    BSP_powerIdle();
 }
 
 /*..........................................................................*/
@@ -142,7 +141,7 @@ void BSP_init(void) {
     * NOTE (设计)：AO 列表与 "boot ok" 由 App 层打印（BSP 不认识 App，依赖单向向下）。 */
     BSP_printLine("==== sensor-node-fw ====");
     BSP_printLine("ver    : " APP_CFG_FW_VERSION "  (built " APP_CFG_FW_BUILD_DATE ")");
-    BSP_printLine("target : STM32F103RCT6  72 MHz  flash 256K/ram 48K");
+    BSP_printLine("target : STM32F103RCT6  48 MHz  flash 256K/ram 48K");
     BSP_printLine("kernel : QP/C 6.9.1  QV (cooperative, single stack)");
     BSP_print("reset  : ");
     BSP_print(bspResetCauseStr());
@@ -153,7 +152,7 @@ void BSP_init(void) {
     * 并清理上次复位可能留下的 BUSY。参数存储的读写在它之上跑。 */
     (void)BSP_i2cInit();
 
-    /* 共享 SPI1：DMA 事务完成由 AO 周期检查，不增加任何 QF-aware IRQ。
+    /* 共享 SPI1：Flash启动恢复可由DMA完成通知推进，周期检查仍兜底超时。
      * 两个设备槽都在 BSP_spiInit() 里登记：W25Q32（CS=PA8）与 SCL3300（CS=PA4）。 */
     if (BSP_spiInit() != BSP_OK) {
         BSP_printLine("spi    : SPI1 initialization failed");

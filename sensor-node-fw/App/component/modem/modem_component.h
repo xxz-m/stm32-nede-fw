@@ -162,6 +162,8 @@ typedef struct {
     bool step_delay_active;
     uint32_t step_delay_until_ms;
     bool session_reused;
+    bool startup_check;             /* 先核验后复用；失败仅回退一次完整计划。 */
+    bool startup_response_overflow; /* 本条核验应答有截断时禁止复用。 */
     /** 模组里存的 host/port/clientId 是否与**我们当前的身份**一致。
      * @note 由 `MODEM_OP_MQTT_CFG_QUERY`（`AT+MQTTCFG?`）写入，`MODEM_OP_MQTT_STATE`
      *   用它决定"状态 5 时能不能复用会话"：**必须一致才复用**，否则走完整重建，
@@ -192,6 +194,7 @@ typedef struct {
     uint8_t topic_cursor;       /* TOPIC 步正在下发的主题下标    */
     uint8_t next_subscribe_id;  /* 下一个可分配的订阅序号（从 1） */
     uint8_t next_publish_id;    /* 下一个可分配的发布序号（从 1） */
+    uint8_t publish_prune_mask; /* 后端查询确认需清空的多余发布槽，位0对应槽1。 */
     char reply_payload[MODEM_COMPONENT_PAYLOAD_MAX];
     ModemTopic reply_topic;
     uint8_t reply_qos;
@@ -241,6 +244,7 @@ typedef struct {
     /* --- 产品侧可写参数 --- */
     uint32_t sample_interval_min;
     bool report_enabled;
+    bool draining; /* 计划关电收尾：只完成既有发布、命令与回复。 */
 } ModemComponent;
 
 /*--------------------------------------------------------------- 公共接口 */
@@ -253,6 +257,12 @@ void Modem_Component_Start(ModemComponent *);
 /** @brief 推进状态机；由上层周期调用（建议 10~50 ms 一次）。
 * @note  本函数不做任何等待：读走串口已有字节、喂行、判期限，然后立刻返回。 */
 void Modem_Component_Process(ModemComponent *);
+/** @brief 关闭新后台请求，仍处理既有命令/发布，不重置在途AT。 */
+void Modem_Component_SetDraining(ModemComponent *,bool draining);
+/** @brief 取消网络作业并清除会话，发布取消按失败留存。 */
+void Modem_Component_Stop(ModemComponent *);
+/** @brief 协议接收、邮箱和在途发布完成才为空闲，另需查UART物理TX。 */
+bool Modem_Component_IsIdle(ModemComponent const *);
 
 /** @brief 请求尽快上报一次数据（下个 Process 周期发出）。 */
 void Modem_Component_RequestReport(ModemComponent *);

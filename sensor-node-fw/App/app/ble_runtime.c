@@ -19,8 +19,9 @@ void App_BleRuntime_Init(BleRuntime *r) {
     r->params[5] = (BleParam){"voltage", "Voltage", "mV", {BLE_VALUE_INT, {.integer=0}}, false,0,5000,0,0};
     r->params[6] = (BleParam){"sample_interval", "Report interval", "min", {BLE_VALUE_INT, {.integer=APP_CFG_MODEM_TRANS_INTERVAL_DEFAULT}}, true,APP_CFG_MODEM_TRANS_INTERVAL_MIN,APP_CFG_MODEM_TRANS_INTERVAL_MAX,periodChanged,0};
 }
-void App_BleRuntime_OpenWindow(BleRuntime *r, uint32_t now) {
+void App_BleRuntime_OpenWindow(BleRuntime *r, BleComponent const *c, uint32_t now) {
     r->window_open = true; r->window_started_ms = now;
+    r->window_counting=c->advert_enabled || BLE_Component_IsConnected(c);
 }
 /** @brief 电压无效时省略字段，不保留固定 3300mV 或伪造零电压。 */
 static bool sendData(BleRuntime *r, BleComponent *c) {
@@ -28,7 +29,10 @@ static bool sendData(BleRuntime *r, BleComponent *c) {
     return BLE_Component_Report(c, names, r->battery_valid ? 7U : 6U);
 }
 bool App_BleRuntime_Process(BleRuntime *r, BleComponent *c, uint32_t now) {
-    if (r->window_open && (uint32_t)(now - r->window_started_ms) >= APP_CFG_BLE_ADVERT_WINDOW_MS) {
+    if(r->window_open && !r->window_counting && (c->advert_enabled || BLE_Component_IsConnected(c))) {
+        r->window_counting=true; r->window_started_ms=now;
+    }
+    if (r->window_open && r->window_counting && (uint32_t)(now - r->window_started_ms) >= APP_CFG_BLE_ADVERT_WINDOW_MS) {
         r->window_open = false;
     }
     BLE_Component_SetAdvertising(c, r->window_open);

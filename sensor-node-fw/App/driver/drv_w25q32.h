@@ -6,6 +6,10 @@
 typedef enum { W25_PROBE, W25_READ, W25_PROGRAM, W25_ERASE } W25Operation;
 void DRV_W25Q32_Init(void);
 void DRV_W25Q32_Process(void);
+/** @brief 最近一步等待BUSY/电源/共享总线，禁止无条件紧密重复推进。 */
+bool DRV_W25Q32_NeedsDelay(void);
+void DRV_W25Q32_SetIdle(bool idle);
+bool DRV_W25Q32_IsSleeping(void);
 drv_status_t DRV_W25Q32_Start(W25Operation op, uint32_t addr, uint8_t *read,
                              uint8_t const *write, uint32_t length);
 DrvStorageState DRV_W25Q32_State(void);

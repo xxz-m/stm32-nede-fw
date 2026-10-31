@@ -17,24 +17,20 @@ static bsp_status_t l_result;
 static bool l_calibrated;
 static bool l_initialized;
 
-/** @brief 控制 PC1；先写低再切输出，避免产生一次推挽高电平。 */
+/** @brief PC1 高电平经 Q5 拉低 Q9 栅极开启分压，低电平关闭。 */
 void BSP_batteryGateSet(bool enabled) {
     GPIO_InitTypeDef gpio = {0};
-#if (APP_CFG_BATTERY_GATE_HOLD_LOW != 0U)
-    /* NOTE (临时测试)：用户要求持续开启分压，完成/失败/取消也不释放 PC1。 */
+#if (APP_CFG_BATTERY_GATE_HOLD_ON != 0U)
+    /* NOTE (临时测试)：持续开启分压用于测量，默认关闭以保持按需采样。 */
     enabled = true;
 #endif
     __HAL_RCC_GPIOC_CLK_ENABLE();
     gpio.Pin = GPIO_PIN_1;
     gpio.Pull = GPIO_NOPULL;
     gpio.Speed = GPIO_SPEED_FREQ_LOW;
-    if (enabled) {
-        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_1, GPIO_PIN_RESET);
-        gpio.Mode = GPIO_MODE_OUTPUT_OD;
-    } else {
-        /* NOTE (硬件)：高阻不能隔离 4.2 V；PC1 非 FT，现板风险见资源文档。 */
-        gpio.Mode = GPIO_MODE_ANALOG;
-    }
+    /* NOTE (Q5 实板)：先预置锁存再切推挽；开漏释放无法驱动被 R14 下拉的基极。 */
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_1, enabled ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    gpio.Mode = GPIO_MODE_OUTPUT_PP;
     HAL_GPIO_Init(GPIOC, &gpio);
 }
 
@@ -54,8 +50,8 @@ bsp_status_t BSP_adcInit(void) {
     __HAL_RCC_ADC1_CLK_ENABLE();
     __HAL_RCC_ADC1_FORCE_RESET();
     __HAL_RCC_ADC1_RELEASE_RESET();
-    /* NOTE (时钟)：与 .ioc 的 ADCPCLK2_DIV6 一致，72/6=12 MHz，不超过 14 MHz。 */
-    MODIFY_REG(RCC->CFGR, RCC_CFGR_ADCPRE, RCC_CFGR_ADCPRE_DIV6);
+    /* NOTE (时钟)：与 .ioc 的 ADCPCLK2_DIV4 一致，48/4=12 MHz。 */
+    MODIFY_REG(RCC->CFGR, RCC_CFGR_ADCPRE, RCC_CFGR_ADCPRE_DIV4);
     gpio.Pin = GPIO_PIN_0;
     gpio.Mode = GPIO_MODE_ANALOG;
     gpio.Pull = GPIO_NOPULL;
@@ -161,4 +157,10 @@ void BSP_adcCancel(void) {
         ADC1->SR = 0U;
         l_state = ADC_IDLE;
     }
+}
+
+/** @brief 校准和转换均结束、ADC实际关闭才允许STOP。 */
+bool BSP_adcIdle(void) {
+    return l_calibrated && l_state==ADC_IDLE && (ADC1->CR2&ADC_CR2_ADON)==0U &&
+        (GPIOC->ODR&GPIO_PIN_1)==0U;
 }

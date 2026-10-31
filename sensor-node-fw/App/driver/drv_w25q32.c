@@ -5,6 +5,7 @@
  * NOTE (共享)：每条指令后释放 SPI，内部擦写期间仅周期性查询 BUSY，不占传感器总线。
  *===========================================================================*/
 #include "drv_w25q32.h"
+#include "drv_w25q32_power.h"
 #include "bsp.h"
 #include <string.h>
 
@@ -15,6 +16,7 @@ static struct {
     W25Operation op;
     Phase phase;
     bool pending;
+    bool needs_delay;
     uint32_t address, length, position, started, timeout, job_started;
     uint16_t chunk;
     uint8_t *read;
@@ -36,7 +38,11 @@ static void prepare(void) {
 }
 
 /** @brief 初始化状态；不对芯片发复位/解锁，避免打断掉电前尚未完成的擦除。 */
-void DRV_W25Q32_Init(void) { memset(&l_job, 0, sizeof(l_job)); }
+void DRV_W25Q32_Init(void) { memset(&l_job, 0, sizeof(l_job)); W25_Power_Init(); }
+/** @brief 仅接受Store的空闲意图，实际BUSY仍由电源子状态机检查。 */
+void DRV_W25Q32_SetIdle(bool idle) { W25_Power_Idle(idle); }
+/** @brief 深睡命令和tDP等待均已完成。 */
+bool DRV_W25Q32_IsSleeping(void) { return W25_Power_Sleeping(); }
 
 /** @brief 校验地址、长度和擦除对齐，建立作业但不阻塞。 */
 drv_status_t DRV_W25Q32_Start(W25Operation op, uint32_t addr, uint8_t *read,
@@ -49,10 +55,12 @@ drv_status_t DRV_W25Q32_Start(W25Operation op, uint32_t addr, uint8_t *read,
         (op == W25_ERASE && (addr % APP_CFG_FLASH_SECTOR_SIZE != 0U || length % APP_CFG_FLASH_SECTOR_SIZE != 0U))) {
         return DRV_ERR_PARAM;
     }
+    W25_Power_Work();
     l_job.state = DRV_STORAGE_BUSY;
     l_job.result = DRV_OK;
     l_job.op = op; l_job.address = addr; l_job.length = length; l_job.position = 0U;
     l_job.read = read; l_job.write = write; l_job.pending = false; l_job.phase = P_READY;
+    l_job.needs_delay=false;
     l_job.started = l_job.job_started = BSP_uptimeMs();
     l_job.timeout = APP_CFG_FLASH_ERASE_TIMEOUT_MS;
     return DRV_OK;
@@ -113,13 +121,23 @@ static void completed(void) {
 /** @brief 推进一条指令；所有超时采用回绕安全的差值，挂起事务先取结果再结束。 */
 void DRV_W25Q32_Process(void) {
     drv_status_t st;
+    l_job.needs_delay=false;
+    int power=W25_Power_Process(l_job.state==DRV_STORAGE_BUSY,l_job.pending);
+    if(power<=0) {
+        l_job.needs_delay=true;
+        if(power<0 && l_job.state==DRV_STORAGE_BUSY) { finish(DRV_ERR_BUS); }
+        return;
+    }
     if (l_job.state != DRV_STORAGE_BUSY) { return; }
     if (l_job.pending) {
-        if (!DRV_W25Q32_IoResult(&st)) { return; }
+        Phase previous=l_job.phase; uint32_t position=l_job.position;
+        if (!DRV_W25Q32_IoResult(&st)) { l_job.needs_delay=true; return; }
         l_job.pending = false;
         if (st != DRV_OK) { finish(st); return; }
         completed();
-        /* 一条指令完成后主动让出一拍；不能立即重发查询把传感器长期饿死。 */
+        /* BUSY仍置位时等下一周期，不因DMA事件反复紧密查询芯片状态。 */
+        l_job.needs_delay=l_job.state==DRV_STORAGE_BUSY && l_job.phase==previous && l_job.position==position;
+        /* 返回调用者；只读恢复可有界继续，BUSY查询仍以needs_delay要求等下一周期。 */
         return;
     }
     if ((l_job.phase == P_READY || l_job.phase == P_WAIT) &&
@@ -132,8 +150,11 @@ void DRV_W25Q32_Process(void) {
     }
     st = issue();
     if (st == DRV_OK) { l_job.pending = true; }
+    else if(st==DRV_ERR_BUSY) { l_job.needs_delay=true; }
     else if (st != DRV_ERR_BUSY) { finish(st); }
 }
+/** @brief 最近推进停在硬件/器件等待上，调用方不得紧密补跑。 */
+bool DRV_W25Q32_NeedsDelay(void) { return l_job.needs_delay; }
 /** @brief 返回当前作业状态。 */
 DrvStorageState DRV_W25Q32_State(void) { return l_job.state; }
 /** @brief 返回最近作业结果。 */

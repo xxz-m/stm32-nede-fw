@@ -5,11 +5,35 @@
  *===========================================================================*/
 #include "bsp_spi_internal.h"
 
-static bool l_owned;
-static bool l_done;
-static BspSpiDevice l_owner;
+static volatile bool l_owned;
+static volatile bool l_done;
+static volatile BspSpiDevice l_owner;
 static bsp_status_t l_result;
 static uint32_t l_started;
+static void (* volatile l_sinks[BSP_SPI_DEVICE_COUNT])(void);
+static volatile bool l_notified;
+
+/** @brief 注册只投事件的通知；临界区防止ISR读取到切换中的回调。 */
+void BSP_spiSetSink(BspSpiDevice device, void (*sink)(void)) {
+    uint32_t mask;
+    if((int)device<0 || device>=BSP_SPI_DEVICE_COUNT) { return; }
+    mask=__get_PRIMASK(); __disable_irq(); l_sinks[device]=sink; __set_PRIMASK(mask);
+}
+
+/** @brief ISR只通知一次并屏蔽本事务中断源，保留DMA标志供原所有者主上下文收取。 */
+static void completedIsr(void) {
+    uint32_t flags=DMA1->ISR;
+    if(!l_owned || l_done || l_notified) { return; }
+    if(!(flags&(DMA_ISR_TEIF2|DMA_ISR_TEIF3|DMA_ISR_TCIF2))) { return; }
+    DMA1_Channel2->CCR &= ~(DMA_CCR_TCIE|DMA_CCR_TEIE);
+    DMA1_Channel3->CCR &= ~DMA_CCR_TEIE;
+    l_notified=true;
+    if(l_sinks[l_owner]) { l_sinks[l_owner](); }
+}
+/** @brief SPI1 RX DMA完成/错误入口；优先级5，接线由.ioc登记，BSP独占handler。 */
+void DMA1_Channel2_IRQHandler(void) { completedIsr(); }
+/** @brief SPI1 TX DMA错误入口；不使用TX完成通知，避免最后接收字节未落地时抢跑。 */
+void DMA1_Channel3_IRQHandler(void) { completedIsr(); }
 
 /** @brief 停止 DMA、恢复空闲 CS；错误时复位 SPI，正常完成时保留模式。 */
 static void finish(bsp_status_t result) {
@@ -43,18 +67,21 @@ bsp_status_t BSP_spiTransferStart(BspSpiDevice device, uint8_t const *tx,
     DMA1_Channel2->CCR = 0U;
     DMA1_Channel3->CCR = 0U;
     DMA1->IFCR = DMA_IFCR_CGIF2 | DMA_IFCR_CGIF3;
-    DMA1_Channel2->CPAR = (uint32_t)&SPI1->DR;
-    DMA1_Channel3->CPAR = (uint32_t)&SPI1->DR;
-    DMA1_Channel2->CMAR = (uint32_t)rx;
-    DMA1_Channel3->CMAR = (uint32_t)tx;
+    DMA1_Channel2->CPAR = (uint32_t)(uintptr_t)&SPI1->DR;
+    DMA1_Channel3->CPAR = (uint32_t)(uintptr_t)&SPI1->DR;
+    DMA1_Channel2->CMAR = (uint32_t)(uintptr_t)rx;
+    DMA1_Channel3->CMAR = (uint32_t)(uintptr_t)tx;
     DMA1_Channel2->CNDTR = length;
     DMA1_Channel3->CNDTR = length;
-    /* 字节宽度、内存递增、正常模式；TX 的 DIR=1，RX 的 DIR=0，不开 IRQ。 */
-    DMA1_Channel2->CCR = DMA_CCR_MINC | DMA_CCR_PL_1;
-    DMA1_Channel3->CCR = DMA_CCR_MINC | DMA_CCR_DIR | DMA_CCR_PL_1;
+    /* RX完成保证接收已落地；仅注册sink的设备开中断，其余设备仍按原周期取结果。 */
+    DMA1_Channel2->CCR = DMA_CCR_MINC | DMA_CCR_PL_1 |
+        (l_sinks[device]?(DMA_CCR_TCIE|DMA_CCR_TEIE):0U);
+    DMA1_Channel3->CCR = DMA_CCR_MINC | DMA_CCR_DIR | DMA_CCR_PL_1 |
+        (l_sinks[device]?DMA_CCR_TEIE:0U);
     l_owner = device;
     l_owned = true;
     l_done = false;
+    l_notified = false;
     l_started = BSP_uptimeMs();
     HAL_GPIO_WritePin(entry->port, entry->pin, GPIO_PIN_RESET);
     SPI1->CR1 |= SPI_CR1_SPE;

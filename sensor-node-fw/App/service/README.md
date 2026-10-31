@@ -2,10 +2,14 @@
 title: 服务层规范
 status: 进行中
 owner: 设备端
-updated: 2026-10-17
+updated: 2026-10-29
 ---
 
 # 服务层（Service）
+
+2026-10-29（#171，用户确认）：SPI1 Flash启动只读恢复改为DMA完成事件驱动，RX完成/双向DMA错误优先级5通知Store，单次事件最多推进8个短状态；ISR不取结果或发下一指令。10ms周期仍兜底丢通知/超时，芯片BUSY及写擦保留原让出节奏；Sensor维持原轮询与SPI所有权。880扇区主机模型历史恢复由50430ms降为2026ms，含参数加载总计56890→2305ms；仅为模型，不是实板耗时。历史格式/FIFO/掉电保护及100Hz QP/1kHz HAL不变，IOC已登记IRQ并禁生成重复handler。验证见 [[14-低功耗方案#7.7 DMA事件驱动加速首次历史恢复（2026-10-29）]]、[[08-改动日志]] #171。
+
+2026-10-17阶段B（#159）：`SVC_Storage_IdleProcess(bool)`由唯一AO_Store在业务推进后调用；参数/历史/诊断/排队作业均空闲才传true，底层再确认真实BUSY=0进入B9。活动作业仍由原Journal/History服务推进，此入口只在Driver非BUSY时推进电源尾包，不重复发送活动IO；新作业自动AB恢复。原提交/回读/CRC/擦除意图格式不变。验证命令与实际结果见Driver README、[[14-低功耗方案]]及#159；不把逻辑空闲作为STOP已就绪的证据。
 
 2026-10-17：`svc_history_record` 编解码128字节显式小端记录，包含原采样UTC毫秒、稳定序号、测量/有效位、模式、上传选择和SN；CRC与最后4字节提交标志避免半写记录冒充完整记录。`svc_history`、`svc_history_scan`、`svc_history_write` 实现增量恢复、先存后发FIFO及64字节确认日志，不依赖QP或App；状态由AO_Store独占，底层调用现有异步Storage驱动。模组发送成功后由Modem自动投递完成序号，持久推进队首；内部ACK/HACK命名及原介质格式保留，表示本地发送进度，不要求平台回复。回收已完成扇区前持久化擦除意图；队列满或损坏保留未发送完成数据。地址布局和确认规则见 `docs_sensor/13-寄存器表与读写命令.md` §5。验证：`powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/history_test.ps1`，7组/225个切电场景、RTC模型3组、实际Store事件链1组通过；不代替晶振/真实Flash的L5。
 

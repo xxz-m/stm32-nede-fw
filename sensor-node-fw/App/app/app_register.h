@@ -14,6 +14,10 @@ typedef struct {
     uint64_t history_head, history_acked; /* Store事件送达后由各自AO持有。 */
     bool history_ready;
     uint16_t time_sync_status; /* 0空闲/1查询或提交中/2成功/3失败，由Modem AO持有。 */
+    /* 同一AO内同步执行的命令端口；串口/BLE来源不能调用，不跨AO共享电源状态。 */
+    void *online_context;
+    uint16_t (*online_remaining)(void *);
+    bool (*online_hold)(void *,uint16_t);
 } AppRegisterSnapshot;
 
 /** @brief 映射一个设备寄存器；context为所属AO的只读同批快照，可为NULL。 */

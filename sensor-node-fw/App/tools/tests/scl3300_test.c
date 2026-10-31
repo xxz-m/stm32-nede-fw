@@ -25,10 +25,13 @@ static bool arm_on_first_data, arm_done;
 static unsigned armed_count;
 static uint8_t hardware_mode = APP_CFG_SCL3300_MODE;
 static unsigned mode_writes;
+static bool chip_sleep, other_owner;
+static unsigned sleep_count,wake_count;
+static uint32_t wake_ms;
 uint32_t BSP_uptimeMs(void) { return clock_ms; }
 bool BSP_rtcNowMs(uint64_t *out) { *out=APP_CFG_TIME_MIN_MS+clock_ms; return true; }
 void BSP_spiProcess(void) { }
-bool BSP_spiIsBusy(void) { return spi_pending; }
+bool BSP_spiIsBusy(void) { return spi_pending || other_owner; }
 /* SCL3300 追踪输出在主机侧丢弃：本测试验证状态机与换算，不验证串口打印。
  * 三者必须定义，否则 APP_CFG_SCL3300_TRACE=1U 时 -Werror 报隐式声明。 */
 void BSP_print(char const *str) { (void)str; }
@@ -47,6 +50,13 @@ static uint8_t responseCrc(uint8_t const *bytes) {
 bsp_status_t BSP_spiTransferStart(BspSpiDevice device, uint8_t const *tx, uint8_t *rx, uint16_t length) {
     unsigned address=(tx[0]>>2U)&31U; uint16_t data=0;
     CHECK(device==BSP_SPI_SENSOR && length==4 && !spi_pending);
+    CHECK(!other_owner && tx[3]==responseCrc(tx));
+    if(tx[0]==0xB4U && tx[2]==0U) {
+        if(chip_sleep) { ++wake_count; wake_ms=clock_ms; }
+        chip_sleep=false;
+    } else { CHECK(!chip_sleep); }
+    if(tx[0]==0xB4U && tx[2]==4U) { chip_sleep=true; ++sleep_count; }
+    if(tx[0]==0xB4U && tx[2]==0x20U) { CHECK((uint32_t)(clock_ms-wake_ms)>=1U); }
     /* ① 先生成「上一条命令」的应答（错帧协议），此时本帧新命令还没生效。 */
     /* NOTE (STATUS 读不另起一次采样)：重做本点时驱动会在命令帧前插一条 STATUS 读，
      * 那不是新的采样点，不能让它把 Y 轴样本序号往前推。 */
@@ -180,8 +190,48 @@ static void testDynamicMode(void) {
     CHECK(hardware_mode==2U && DRV_Sensor_Mode()==2U && !spi_pending);
     puts("PASS four runtime modes, actual SPI commands/scales, busy rejection and whole-batch mode boundary");
 }
+/** @brief 验证整批之间休眠、共享总线仲裁及四种模式唤醒恢复。 */
+static void testPower(void) {
+    SensorCycle c; SensorCycleResult out; unsigned mode,i,base;
+    CHECK(!spi_pending); App_SensorCycle_Init(&c);
+    /* 睡眠还在等总线时重新来一批，撤销未发送的Power Down，不打断采样。 */
+    base=sleep_count; other_owner=true; DRV_Sensor_SetAwake(false); DRV_Sensor_Process();
+    other_owner=false; App_SensorCycle_Request(&c,SENSOR_TARGET_CLOUD);
+    for(i=0;i<500U && !c.done;++i) { clock_ms+=20U; App_SensorCycle_Process(&c); }
+    CHECK(App_SensorCycle_Take(&c,&out) && out.valid && sleep_count==base);
+    for(mode=1;mode<=4U;++mode) {
+        other_owner=true; base=sleep_count;
+        for(i=0;i<3U;++i) { clock_ms+=20U; App_SensorCycle_Process(&c); CHECK(!spi_pending && sleep_count==base); }
+        other_owner=false;
+        for(i=0;i<30U && !DRV_Sensor_IsSleeping();++i) { clock_ms+=20U; App_SensorCycle_Process(&c); }
+        CHECK(DRV_Sensor_IsSleeping() && chip_sleep && !DRV_Sensor_IsReady());
+        base=sleep_count; CHECK(App_SensorCycle_SetMode(&c,(uint8_t)mode));
+        App_SensorCycle_Request(&c,SENSOR_TARGET_CLOUD);
+        for(i=0;i<500U && !c.done;++i) { clock_ms+=20U; App_SensorCycle_Process(&c); CHECK(sleep_count==base); }
+        CHECK(App_SensorCycle_Take(&c,&out) && out.valid && hardware_mode==mode && !chip_sleep);
+        CHECK(c.count==APP_CFG_SENSOR_MAVG_LEN);
+    }
+    /* 取消时已经提交的采样帧仍须取走，之后才能睡。 */
+    App_SensorCycle_Request(&c,SENSOR_TARGET_CLOUD);
+    for(i=0;i<100U && !spi_pending;++i) { clock_ms+=20U; App_SensorCycle_Process(&c); }
+    CHECK(spi_pending); App_SensorCycle_Cancel(&c);
+    for(i=0;i<200U && !DRV_Sensor_IsSleeping();++i) { clock_ms+=20U; App_SensorCycle_Process(&c); }
+    CHECK(DRV_Sensor_IsSleeping() && !spi_pending && wake_count>=4U);
+    puts("PASS batch Power Down, four-mode wake/reset/restore, shared-SPI ownership and in-flight cancellation");
+}
+/** @brief 冷启动无采样请求时不启动连续测量，直接进入休眠。 */
+static void testColdIdle(void) {
+    SensorCycle c; unsigned i;
+    CHECK(DRV_Sensor_Init()==DRV_OK); App_SensorCycle_Init(&c);
+    for(i=0;i<30U && !DRV_Sensor_IsSleeping();++i) { clock_ms+=20U; App_SensorCycle_Process(&c); }
+    /* 唤醒本身等价于写Mode1；未进行额外工作模式/角度初始化。 */
+    CHECK(DRV_Sensor_IsSleeping() && chip_sleep && mode_writes==1U && !spi_pending);
+    puts("PASS cold idle sleeps before mode initialization, first request must wake again");
+}
 int main(void) {
+    testColdIdle();
     testConversion(); testBatches(); testBenignStatusRetry();
     testDynamicMode();
-    puts("scl3300 tests: 4 groups passed"); return 0;
+    testPower();
+    puts("scl3300 tests: 6 groups passed"); return 0;
 }

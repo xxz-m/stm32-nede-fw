@@ -23,6 +23,7 @@
 *   所以本文件一律用「时间事件 + 只读判断」，绝不循环等待。
 *===========================================================================*/
 #include "system.h"
+#include "system_power.h"
 #include "app_config.h"
 #include "app_signals.h"
 #include "app_prio.h"
@@ -51,11 +52,12 @@ typedef struct {
     bool logged;                /*!< 已打过"请求重启"那行日志      */
     AppRebootSource source;     /*!< 请求来源（仅日志）            */
     uint32_t requestMs;         /*!< 收到请求的时刻（BSP_uptimeMs）*/
+    SystemPower power;
 } System;
 
 static System l_system;
 QActive * const AO_System = &l_system.super;
-static QEvt const *l_queue[4];
+static QEvt const *l_queue[32];
 static QState active(System * const me, QEvt const * const e);
 
 /*! 待投递的重启来源。只在「App_System_RequestReboot() 投递前写入」与
@@ -110,6 +112,7 @@ static QState initial(System * const me, void const * const par) {
 }
 
 static QState active(System * const me, QEvt const * const e) {
+    if(App_SystemPower_Handle(&me->power,e,&me->tick,me->requested)) { return Q_HANDLED(); }
     switch (e->sig) {
         case Q_ENTRY_SIG:
             QTimeEvt_armX(&me->tick, SYSTEM_TICKS, SYSTEM_TICKS);
@@ -186,9 +189,11 @@ void System_ctor(void) {
     me->logged = false;
     me->source = APP_REBOOT_SOURCE_SERIAL;
     me->requestMs = 0U;
+    App_SystemPower_Init(&me->power);
 }
 
 void System_start(void) {
     QACTIVE_START(AO_System, APP_SYSTEM_PRIO, l_queue, Q_DIM(l_queue),
                   (void *)0, 0U, (QEvt *)0);
+    App_SystemPower_Connect();
 }

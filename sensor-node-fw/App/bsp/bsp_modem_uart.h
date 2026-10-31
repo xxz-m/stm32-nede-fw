@@ -40,14 +40,18 @@ void BSP_modemUartInit(ModemPort *port, bsp_uart_id_t uart);
 * @note  由 bsp_uart.c 的 HAL 公共回调按 huart->Instance 分派调用，中断上下文 */
 bool BSP_modemUartIsInstance(bsp_uart_id_t uart);
 
-/** @brief 模组电源开关（`MN316_EN`，高开启 / 低关闭）。
+/** @brief 模组供电与EN：PB9高供电/低切电，当前ML307C板PB8低通电/高关闭。
 * @param on true = 上电，false = 断电
-* @note  由 AO_Modem 用作最后手段：连续几轮连接失败后把模组彻底掉电复位。
-* @note  **非阻塞**：只写引脚电平、不等待；断电时长由调用方（AO 的周期事件）计时。
+* @note  由 AO_Modem 用于阶段A计划性关电，不作为连接失败立即重启的兜底。
+* @note  **非阻塞**：只写电平，不等待。开启先PB9高再PB8低，关闭先收尾再PB8高、PB9低。
 * @note  重新上电后应再调一次 `BSP_modemUartInit()`：它会清空收发环形缓冲并重装
 *        单字节接收，避免断电期间的残字节被当成应答。
 * @note  低电平会切断模组供电，调用前应确认链路确实不可用。 */
 void BSP_modemPowerSet(bool on);
+/** @brief 原子检查UART收发空闲后关电；force用于有界网络收尾超时。 */
+bool BSP_modemTryPowerOff(bool force);
+/** @brief UART软硬件接收/发送均为空闲，不代表协议邮箱为空。 */
+bool BSP_modemUartIdle(void);
 
 /** @brief 注册接收通知回调
 * @param sink 回调函数；传 NULL 取消注册
@@ -85,13 +89,32 @@ uint32_t BSP_modemUartBaud(void);
 typedef struct {
     uint32_t cr1;   /*!< `USART_CR1`：位 5 = `RXNEIE`（接收中断使能）        */
     uint32_t sr;    /*!< `USART_SR`：位 5 = `RXNE`、位 3 = `ORE`、位 1 = `FE` */
-    uint32_t brr;   /*!< 波特率分频器：72 MHz 下 9600 → `0x1D4C`、115200 → `0x0271` */
+    uint32_t brr;   /*!< 波特率分频器：当前USART3 PCLK1=24MHz，115200约为0x00D0。 */
     uint8_t  nvic;  /*!< 1 = NVIC 中该 USART 的 IRQ 已使能                  */
 } BspModemDiag;
 
 /** @brief 取一份端口诊断快照；端口未初始化时全部填 0。
 * @param out [out] 调用方提供的结构；传 NULL 直接返回 */
 void BSP_modemUartDiag(BspModemDiag *out);
+
+/** @brief GPIOB电源控制快照；寄存器仅在BSP读取，不反写引脚。
+ * CRH中PB8/PB9各占低4位/次低4位，ODR为输出锁存，IDR为数字输入读回。 */
+typedef struct {
+    uint32_t crh, odr, idr;
+    bool clock_enabled;
+} BspModemPowerDiag;
+/** @brief 获取PB8/PB9所在GPIOB状态；未使能时钟时只报告clock=false，其余为0。 */
+void BSP_modemPowerDiag(BspModemPowerDiag *out);
+
+/** @brief 发送链路只读诊断；put/start/done分别为入队、HAL受理、TC回调完成字节数。
+ * done不保证引脚电气波形或模组收到；queued包含正在发送而尚未取走的队列数据。 */
+typedef struct {
+    uint32_t put, started, done, start_errors, hal_state;
+    uint16_t queued, hal_left;
+    uint8_t busy, last_status, tx_cfg, tx_level, remap;
+} BspModemTxDiag;
+/** @brief 原子读取队列/计数、HAL状态、TX脚模式与重映射，不打印原始业务数据。 */
+void BSP_modemTxDiag(BspModemTxDiag *out);
 
 /* 中断服务侧入口（由 bsp_uart.c 中的 HAL 公共回调按 huart->Instance 分发，
  * 不在本文件定义 HAL_UART_*Callback，避免与之重复定义） */

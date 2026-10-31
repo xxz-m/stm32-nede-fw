@@ -9,6 +9,14 @@ typedef enum { BSP_OK, BSP_ERR_PARAM, BSP_ERR_BUSY, BSP_ERR_TIMEOUT, BSP_ERR_IO 
 #include "bsp_adc.h"
 #include "bsp_gpio.h"
 #include "bsp_rtc.h"
+#include "bsp_power.h"
+#ifdef TEST_MODEM_POWER
+#include "bsp_modem_uart.h"
+#endif
+#ifdef TEST_BLE_POWER
+#include "bsp_ble_uart.h"
+void BSP_systemReset(void);
+#endif
 #define BSP_TICKS_PER_SEC (100U)
 uint32_t BSP_uptimeMs(void);
 bsp_status_t BSP_i2cProbe(uint8_t address, uint32_t timeout);

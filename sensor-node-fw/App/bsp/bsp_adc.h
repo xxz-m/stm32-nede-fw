@@ -1,6 +1,6 @@
 ﻿/*============================================================================
  * bsp_adc.h —— BSP 层：ADC1 非阻塞转换与电池采样开关
- * 目标硬件：STM32F103RCT6，PC0=ADC1_IN10，PC1=低有效电池采样控制。
+ * 目标硬件：STM32F103RCT6，PC0=ADC1_IN10，PC1 经 Q5 高有效控制 Q9。
  * 所属内核：QV；仅由 AO_Sensor 调用，不在中断中调用，不暴露 HAL 类型。
  *===========================================================================*/
 #ifndef BSP_ADC_H
@@ -21,6 +21,6 @@ bsp_status_t BSP_adcStart(BspAdcChannel channel);
 bool BSP_adcResult(bsp_status_t *result, uint16_t *raw);
 /** @brief 取消本模块事务并关闭 ADC/VREFINT；初始化校准进行中时不打断。 */
 void BSP_adcCancel(void);
-/** @brief true 将 PC1 拉低，false 高阻；HOLD_LOW 测试宏开启时一律保持低。 */
+/** @brief true 将 PC1 推挽拉高，false 拉低；HOLD_ON 测试宏可持续开启。 */
 void BSP_batteryGateSet(bool enabled);
 #endif

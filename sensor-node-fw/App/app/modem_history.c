@@ -16,7 +16,8 @@ void App_ModemHistory_Head(ModemHistory *h,HistoryHeadEvt const *e,uint32_t now)
     h->available=e->available;
     if(e->available) { h->head=e->record; }
     else { h->backlog=false; }
-    if(changed) { h->next_send=now+(h->backlog?APP_CFG_HISTORY_REPLAY_MS:0U); }
+    /* 首条随队首就绪立即发送；持久确认换头不能重新推迟或绕过后续60秒间隔。 */
+    if(changed && !h->paced) { h->next_send=now; }
 }
 /** @brief 小区字段只收完整32位十六进制，未知或超范围不冒充0。 */
 static bool readHex(char const *p,uint32_t *out) {
@@ -65,21 +66,30 @@ static bool prepare(ModemHistory *h,ModemComponent *c) {
     return accepted;
 }
 void App_ModemHistory_Process(ModemHistory *h,ModemComponent *c,uint32_t now) {
+    App_ModemHistory_ProcessGated(h,c,now,true);
+}
+void App_ModemHistory_ProcessGated(ModemHistory *h,ModemComponent *c,uint32_t now,bool allow_send) {
     bool online=Modem_Component_IsReady(c);
+    if(!online) {
+        if(h->available || h->save_pending) { h->backlog=true; }
+        h->online=false; h->paced=false;
+    } else if(!h->online) { h->online=true; h->paced=false; }
+    if(!h->paced) { h->next_send=now; }
     if(h->save_pending && !h->append_sent && h->ready) { h->append_sent=App_History_Append(&h->pending); }
     /* 本地完成事件必须可靠排队；Flash推进未落盘前不能重发旧头或越过它。 */
     if(h->complete_sequence) {
         if(!h->completion_posted) { h->completion_posted=App_History_Acknowledge(h->complete_sequence); }
         return;
     }
-    if(!online) { if(h->available || h->save_pending) { h->backlog=true; } h->online=false; return; }
-    if(!h->online) { h->online=true; if(h->backlog) { h->next_send=now+APP_CFG_HISTORY_REPLAY_MS; } }
-    if(!h->ready || !h->available || !c->report_enabled || c->report_requested || c->runtime_op==MODEM_RUNTIME_REPORT ||
+    if(!online) { return; }
+    if(!allow_send || !h->ready || !h->available || !c->report_enabled || c->report_requested || c->runtime_op==MODEM_RUNTIME_REPORT ||
        (int32_t)(now-h->next_send)<0) { return; }
+    h->paced=true;
     if(prepare(h,c)) { h->inflight_sequence=h->head.sequence; h->next_send=now+APP_CFG_HISTORY_REPLAY_MS; }
     else { h->next_send=now+APP_CFG_HISTORY_REPLAY_MS; LOG_E("history: report rejected; record retained"); }
 }
 void App_ModemHistory_Published(ModemHistory *h,bool success,uint32_t now) {
+    h->paced=true;
     h->next_send=now+APP_CFG_HISTORY_REPLAY_MS;
     if(success && h->inflight_sequence && !h->complete_sequence) {
         h->complete_sequence=h->inflight_sequence; h->completion_posted=false;

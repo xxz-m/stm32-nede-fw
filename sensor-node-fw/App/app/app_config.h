@@ -76,10 +76,25 @@
 #define APP_CFG_BUTTON_ENABLE              (1U)
 #define APP_CFG_BUTTON_DEBOUNCE_MS         (10U)
 
-/* 电池电压：PC1 低有效开关，PC0/ADC1_IN10，10k/10k 分压 -------------------*/
+/* 整机 STOP：运行期时基不变，所有业务收尾后由 RTC/PB15 唤醒。 */
+#ifndef APP_CFG_STOP_ENABLE
+#define APP_CFG_STOP_ENABLE                (1U)
+#endif
+#define APP_CFG_CORE_CLOCK_HZ              (48000000UL)
+#define APP_CFG_STOP_MIN_MS                (2000U)
+/* 低功耗默认0：无任务即按准入睡眠；调试置1，开机/按键唤醒后清醒120秒。 */
+#ifndef APP_CFG_STOP_DEBUG_WINDOW_ENABLE
+#define APP_CFG_STOP_DEBUG_WINDOW_ENABLE   (0U)
+#endif
+#define APP_CFG_STOP_DEBUG_WINDOW_MS       (120000UL)
+#define APP_CFG_STOP_CLOCK_TIMEOUT_MS      (100U)
+
+/* 电池电压：PC1 经 Q5 高有效控制 Q9，PC0/ADC1_IN10，10k/10k 分压 --------*/
 #define APP_CFG_BATTERY_ENABLE             (1U)
-/* 临时测量开关：1=PC1 持续开漏拉低；测完改回 0，恢复按需开启与高阻释放。 */
-#define APP_CFG_BATTERY_GATE_HOLD_LOW      (0U)
+/* 临时测量开关：1=PC1 持续推挽高；默认 0，采样后拉低关闭分压。 */
+#ifndef APP_CFG_BATTERY_GATE_HOLD_ON
+#define APP_CFG_BATTERY_GATE_HOLD_ON       (0U)
+#endif
 #define APP_CFG_BATTERY_SETTLE_MS          (5U)
 #define APP_CFG_BATTERY_AVG_COUNT          (4U)
 #define APP_CFG_BATTERY_JOB_TIMEOUT_MS     (800U)
@@ -96,9 +111,15 @@
 
 /* 共享 SPI1 与 W25Q32JV（PA5=SCK、PA6=MISO、PA7=MOSI、PA8=Flash CS） --------*/
 /* NOTE (共享)：SPI1 的 DMA1 通道 2/3 只归 BSP 总线管理；传感器片选待确认，不猜引脚。
- * 每个设备可以独立配置 mode/divider；基线 mode0、APB2/8=9 MHz 同步登记在 .ioc。 */
+ * 每个设备可以独立配置mode/divider；基线mode0、APB2/8=6MHz同步登记在.ioc。 */
 #define APP_CFG_SPI_TRANSFER_MAX         (260U)
 #define APP_CFG_SPI_TRANSFER_TIMEOUT_MS  (100U)
+#define APP_CFG_SPI_DMA_IRQ_PRIO         (5U)
+/* 启动只读恢复按DMA完成推进，0回退原周期轮询；单事件最多推进8个短状态。 */
+#ifndef APP_CFG_STORE_DMA_SCAN_ENABLE
+#define APP_CFG_STORE_DMA_SCAN_ENABLE    (1U)
+#endif
+#define APP_CFG_STORE_SCAN_STEP_BUDGET   (8U)
 #define APP_CFG_FLASH_CS_PIN             (8U)
 #define APP_CFG_FLASH_SPI_MODE           (0U)
 #define APP_CFG_FLASH_SPI_DIVIDER        (8U)
@@ -109,6 +130,8 @@
 #define APP_CFG_FLASH_PROGRAM_TIMEOUT_MS (100U)
 #define APP_CFG_FLASH_ERASE_TIMEOUT_MS   (1000U)
 #define APP_CFG_FLASH_JOB_TIMEOUT_MS     (600000UL)
+/*! B9/AB完成后等待1ms，覆盖芯片微秒级进入/退出深睡时限。 */
+#define APP_CFG_FLASH_POWER_WAIT_MS      (1U)
 /* 三分区地址均为 Flash 相对偏移；APP 只预留，服务接口拒绝擦写。 */
 #define APP_CFG_STORAGE_CONFIG_BASE      (0x000000UL)
 #define APP_CFG_STORAGE_CONFIG_SIZE      (0x010000UL)
@@ -200,9 +223,9 @@
 /*! SPI 模式：手册 5.1.2 明确「This equals to SPI Mode 0 (CPOL = 0 and CPHA = 0)」，
  *  与 W25Q32 相同，因此共享 SPI1 时无需按设备切换模式。 */
 #define APP_CFG_SCL3300_SPI_MODE        (0U)
-/*! 分频（相对 APB2 72 MHz）。手册建议 2–4 MHz；/32 = 2.25 MHz 落在区间内，
- *  且比 Flash 的 /8 = 9 MHz 慢，长走线更稳。 */
-#define APP_CFG_SCL3300_SPI_DIVIDER     (32U)
+/*! 分频（相对 APB2 48 MHz）。手册建议 2–4 MHz；/16 = 3 MHz 落在区间内，
+ *  且比Flash的/8=6MHz慢，长走线更稳。 */
+#define APP_CFG_SCL3300_SPI_DIVIDER     (16U)
 /*! 测量模式编号 1..4：默认 **Mode 3**（Inclination mode，±10°，10 Hz LPF，
  *  噪声密度 32 µg）。Mode 4 噪声更低（X/Z 轴 20 µg）但同样是 ±10°。 */
 #define APP_CFG_SCL3300_MODE            (3U)
@@ -214,6 +237,8 @@
 /*! SW Reset 之后的等待：手册 4.2 启动流程第 3 步给出 3 ms
  *  （Memory reading + Settling of signal path）。 */
 #define APP_CFG_SCL3300_RESET_WAIT_MS   (3U)
+/*! Power Down唤醒后至少1ms，之后仍完整执行复位/模式/稳定等待。 */
+#define APP_CFG_SCL3300_WAKE_WAIT_MS    (1U)
 /*! 单次 SPI 事务的超时（毫秒）；超时判 DRV_ERR_TIMEOUT。 */
 #define APP_CFG_SCL3300_XFER_TIMEOUT_MS (20U)
 /*! 推进驱动非阻塞状态机的周期（毫秒）。一次采样共 14 帧，每帧分「发起 / 取结果」
@@ -316,6 +341,9 @@
 #define APP_CFG_BLE_ADVERT_WINDOW_MS          (120000U)
 #define APP_CFG_BLE_ADVERT_RETRY_MS           (1000U)
 #define APP_CFG_BLE_ADVERT_ATTEMPTS           (3U)
+/*! 蓝牙上电配置总期限及断开后的有界尾包收尾，不影响已有连接。 */
+#define APP_CFG_BLE_POWER_START_TIMEOUT_MS    (30000UL)
+#define APP_CFG_BLE_POWER_DRAIN_MS            (2000U)
 
 /*! 产品身份与小程序配置；通用组件内不得写死这些值。
 *
@@ -344,7 +372,7 @@
 *  三个后端编译期三选一：未选中的用 #if 排除，既不产生代码也不占 Flash。 */
 /*! NOTE (2026-09-20 开回来)：4G 模组（**MN316**）已按实机接线接到 `USART3`（PB10/PB11），
 *  并新增电源使能 `MN316_EN`(PB9，**高开启**）——由 BSP_modemUartInit() 配成推挽输出并拉高，
-*  与 BLE 的 `VG6_EN`(PB1) 同形。复位脚 `NB_RESET`(PB8) 按用户决定**不配置**（保持悬空）。
+*  与 BLE 的 `VG6_EN`(PB1) 同形。当前ML307C板PB8直连6脚EN，低通电/高断电，见下方开关。
 *  关掉本宏时整块 4G 在编译期消失（组件、BSP 端口、事件池与采样快照投递都带本守卫）。 */
 #define APP_CFG_MODEM_ENABLE                  (1)
 #define APP_CFG_MODEM_BACKEND_MN316           (1U)
@@ -358,6 +386,10 @@
 *  允许主机回归通过编译期宏选择旧后端，显示名和串口速率仍由本配置统一推导。 */
 #ifndef APP_CFG_MODEM_BACKEND
 #define APP_CFG_MODEM_BACKEND                 (APP_CFG_MODEM_BACKEND_ML307C)
+#endif
+/*! 当前ML307C板已确认PB8为EN，旧MN316/NT26板不假设该脚极性。 */
+#ifndef APP_CFG_MODEM_CORE_EN_ENABLE
+#define APP_CFG_MODEM_CORE_EN_ENABLE          (APP_CFG_MODEM_BACKEND == APP_CFG_MODEM_BACKEND_ML307C)
 #endif
 /*! 后端显示名，只用于启动日志。
 *  NOTE (由 BACKEND 推导，2026-09-19 改)：这里原先是第二个必须手工同步的宏，漏改就会出现
@@ -436,6 +468,10 @@
 *  NOTE (置 0 即恢复)：值为 0 时订全部 5 条下行主题（read/write/invoke/state/command）。
 *   主题名、方向、发布路径都不受本开关影响——它只决定**给哪些主题分配订阅序号**。 */
 #define APP_CFG_MODEM_TOPIC_SUBSCRIBE_COMMAND_ONLY  (1U)
+/* 生产只上报数据和统一命令应答；保留原发布槽1/5，0恢复旧五条发布。 */
+#ifndef APP_CFG_MODEM_TOPIC_PUBLISH_COMMAND_ONLY
+#define APP_CFG_MODEM_TOPIC_PUBLISH_COMMAND_ONLY    (1U)
+#endif
 /*! 云端 AT 命令下行（平台规则 3.2 的 `command` 主题）的字段缓冲。
 *
 *  NOTE (command 为什么不是平台允许的 256)：本设备 AT 行的上限是 `APP_CFG_AT_LINE_MAX`（64），
@@ -545,6 +581,20 @@
 /*! 连接失败后 AO 的重连节奏。 */
 #define APP_CFG_MODEM_CONNECT_ATTEMPTS         (3U)
 #define APP_CFG_MODEM_RECONNECT_PERIOD_S       (10U)
+/*! 阶段A：首发/故障恢复总预算，首发成功后的正常在线及网络收尾上限。 */
+#define APP_CFG_MODEM_ROUND_BUDGET_MS          (120000U)
+/* 4G关电时等待历史恢复/本批持久保存的最长准备时间，不占用联网预算。 */
+#define APP_CFG_MODEM_PREPARE_TIMEOUT_MS       (120000U)
+/* 首次历史扫描可能持续近一分钟，有限频率输出等待原因以区分静默和停摆。 */
+#define APP_CFG_MODEM_PREPARE_LOG_MS           (10000U)
+/* 2026-10-29用户确认：首发成功后默认在线10秒，0D仍可延长；不改变有界收尾。 */
+#define APP_CFG_MODEM_ONLINE_MS                (10000U)
+/* 已落盘配置先只读核验，匹配则跳过重复写配置/RESET，失败仍走原完整计划。 */
+#ifndef APP_CFG_MODEM_STARTUP_VERIFY_ENABLE
+#define APP_CFG_MODEM_STARTUP_VERIFY_ENABLE   (1U)
+#endif
+#define APP_CFG_MODEM_REUSE_WAIT_MS            (20000U)
+#define APP_CFG_MODEM_DRAIN_MS                 (30000U)
 /*! 在线期周期。 */
 /*! 业务参数 `TRANSINTVL`：周期上报间隔（分钟），1~20，出厂默认 20。 ---------------
 *  NOTE (单一真相，2026-09-28)：设备**实际上报周期**由参数存储里的 `transintvl` 决定
@@ -581,7 +631,7 @@
 #define APP_CFG_MODEM_UPLINK_RETRY             (3U)
 /*! 上行重试的退避间隔（毫秒）；太短会把重试次数在几十毫秒内用光。 */
 #define APP_CFG_MODEM_UPLINK_RETRY_MS          (5000U)
-/*! 自动恢复禁止断电重启，按 AGENTS.md 约束固定为 0；次数用尽后继续 AT 重连。 */
+/*! 旧故障电源循环固定为0；阶段A次数/预算用尽由计划状态机收尾，下个周期才上电。 */
 #define APP_CFG_MODEM_POWER_CYCLE_ENABLE       (0U)
 /*! 历史断电分支的兼容参数，当前被编译期关闭，不参与自动恢复。 */
 #define APP_CFG_MODEM_POWER_OFF_MS             (1000U)

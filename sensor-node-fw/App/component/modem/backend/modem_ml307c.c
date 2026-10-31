@@ -37,6 +37,7 @@
 *   只编入一个后端，重复定义不会同时进入镜像；这也让 backend 保持「单文件可迁移」。
 *===========================================================================*/
 #include "modem_backend.h"
+#include "modem_ml307c_verify.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -78,7 +79,10 @@ static ModemStep const kMl307cPlan[] = {
     {MODEM_OP_MSGHEAD,        MODEM_STEP_ONCE,      MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U, (char const *)0, 0U},
     {MODEM_OP_ROUTE_DOWN,     MODEM_STEP_ONCE,      MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U, (char const *)0, 0U},
     {MODEM_OP_TOPIC_SUB,      MODEM_STEP_TOPIC,     MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U, (char const *)0, 0U},
+    {MODEM_OP_PUBLISH_SCAN,   MODEM_STEP_ONCE,      MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U, (char const *)0, 0U},
+    {MODEM_OP_PUBLISH_PRUNE,  MODEM_STEP_TOPIC,     MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U, (char const *)0, 0U},
     {MODEM_OP_TOPIC_PUB,      MODEM_STEP_TOPIC,     MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U, (char const *)0, 0U},
+    {MODEM_OP_PUBLISH_VERIFY, MODEM_STEP_ONCE,      MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U, (char const *)0, 0U},
     {MODEM_OP_CHANNEL_OPEN,   MODEM_STEP_ONCE,      MODEM_COMPONENT_CONFIG_TIMEOUT_MS, MODEM_COMPONENT_AT_RETRY_MS,      0U,                                 1U, (char const *)0, 0U},
     {MODEM_OP_CHANNEL_STATE,  MODEM_STEP_REPEAT,    MODEM_COMPONENT_TIMEOUT_MS,        MODEM_COMPONENT_POLL_INTERVAL_MS, MODEM_COMPONENT_CHANNEL_TIMEOUT_MS,  1U, (char const *)0, 0U}
 };
@@ -241,6 +245,16 @@ static bool ml307cBuild(ModemComponent *me, uint8_t step, char *expected,
                 return false;
             }
             break;
+        case MODEM_OP_PUBLISH_SCAN: case MODEM_OP_PUBLISH_VERIFY:
+            produced=snprintf(me->command,sizeof(me->command),"AT+MQTTPUB=%u?",(unsigned)ML307C_CHANNEL);
+            break;
+        case MODEM_OP_PUBLISH_PRUNE:
+            while(me->topic_cursor<8U && !(me->publish_prune_mask&(1U<<me->topic_cursor))) { ++me->topic_cursor; }
+            if(me->topic_cursor>=8U) { return false; }
+            /* 手册163/164页以空字符串表示未使用槽；清空后须回显并整表读回确认。 */
+            produced=snprintf(me->command,sizeof(me->command),"AT+MQTTPUB=%u,%u,\"\",0",
+                (unsigned)ML307C_CHANNEL,(unsigned)me->topic_cursor+1U);
+            break;
         case MODEM_OP_CHANNEL_OPEN:
             /* 本模组没有 AT+RTUCTL，通道参数只能在复位后生效：这里发 AT+RESET，
              * 模组会回 +RESET / OK，然后重启并按刚写入的配置自行建链。
@@ -270,6 +284,9 @@ static bool ml307cApply(ModemComponent *me, uint8_t step) {
     int32_t value = 0;
 
     switch (kMl307cPlan[step].op) {
+        case MODEM_OP_PUBLISH_SCAN: return Modem_Ml307cPublishScan(me);
+        case MODEM_OP_PUBLISH_PRUNE: return Modem_Ml307cPublishPruned(me);
+        case MODEM_OP_PUBLISH_VERIFY: return Modem_Ml307cVerifyConfig(me,MODEM_OP_TOPIC_PUB);
         case MODEM_OP_SIM: {
             /* 卡未就绪时模组可能回空 IMSI：只看到 +IMSI: 不算通过，要继续等。 */
             char imsi[24];
@@ -297,15 +314,8 @@ static bool ml307cApply(ModemComponent *me, uint8_t step) {
             }
             return value == 1;
         case MODEM_OP_CHANNEL_STATE:
-            /* 应答形如 +DTUSTATE: 1,1；第二个字段才是通道状态。 */
-            cursor = afterMarker(me->response, "+DTUSTATE:");
-            if ((cursor == (char const *)0) || (!ModemAt_NextInt(&cursor, &value))) {
-                return false;
-            }
-            if (!ModemAt_NextInt(&cursor, &value)) {
-                return false;
-            }
-            return value == 1;
+            /* 通道号和状态都须为1，不能把其他通道在线误认为本业务可用。 */
+            return Modem_Ml307cVerifyConfig(me,MODEM_OP_CHANNEL_STATE);
         default:
             return true;
     }
@@ -691,6 +701,28 @@ ModemBackend const Modem_Ml307c_Backend = {
     ml307cBuild,
     ml307cApply,
     ml307cRecover,
+    ml307cUrcStarts,
+    ml307cUrcComplete,
+    ml307cUrcExtract,
+    ml307cPublishBuild,
+    ml307cCellBuild,
+    ml307cCellApply,
+    ml307cLocationBuild,
+    ml307cLocationApply,
+    ml307cSessionNotice,
+    ml307cMqttState,
+    ml307cTimeBuild,
+    ml307cTimeParse
+};
+
+/* 只读计划共享同一URC及运行期协议，失败由核心回退原完整计划。 */
+ModemBackend const Modem_Ml307cVerify_Backend = {
+    "ML307C-verify",
+    Modem_Ml307cVerifyPlan,
+    MODEM_ML307C_VERIFY_STEPS,
+    Modem_Ml307cVerifyBuild,
+    Modem_Ml307cVerifyApply,
+    0,
     ml307cUrcStarts,
     ml307cUrcComplete,
     ml307cUrcExtract,

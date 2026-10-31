@@ -10,10 +10,28 @@
 #include "history.h"
 #include "app_signals.h"
 #include "svc_log.h"
+#include "app_power.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
+#if APP_CFG_STOP_ENABLE != 0U
+static QActive testSystem;
+QActive * const AO_System=&testSystem;
+static AppPowerVoteEvt lastVote;
+#ifndef TEST_REAL_HISTORY
+static union { uint64_t align; uint8_t bytes[64]; } eventBlock;
+#endif
+void BSP_powerCancel(void) {}
+#ifndef TEST_REAL_HISTORY
+void *testEventAllocate(size_t size,QSignal sig) {
+    QEvt *e=(QEvt *)eventBlock.bytes; CHECK(size<=sizeof(eventBlock)); memset(e,0,size); e->sig=sig; return e;
+}
+bool testEventPost(QActive *ao,QEvt const *e) {
+    if(ao==AO_System && e->sig==SYS_POWER_VOTE_SIG) { lastVote=*(AppPowerVoteEvt const *)e; } return true;
+}
+#endif
+#endif
 static SvcConfigJournal SVC_configJournal;
 /* 既有参数AO回归隔离历史调度；历史服务另由history_test验证实际Flash流程。 */
 #ifndef TEST_REAL_HISTORY
@@ -22,12 +40,19 @@ bool App_History_Busy(void) { return false; }
 bool App_History_Idle(void) { return true; }
 void App_History_Process(void) { }
 void App_History_Dispatch(QEvt const *e) { (void)e; }
+bool App_History_Recovering(void) { return false; }
 #endif
 static uint8_t media[APP_CFG_FLASH_CAPACITY], baseline[APP_CFG_FLASH_CAPACITY];
 static uint32_t now, mutations, programs, erases, polls;
 static int cut_after = -1, chip_busy;
 static bool cut, wel, owned, ready, sensor_owned, io_error, never_ready;
+static bool chip_sleep;
+static unsigned sleep_commands, wake_commands;
+static uint32_t power_ready_ms;
+static bool power_wait;
 static uint8_t id_type = 0x40U;
+static void (*flash_sink)(void);
+static bool dma_notify_pending;
 static bsp_status_t transaction_result;
 /* 测试不打印参数与凭据；日志接口仅作为链接替身。 */
 void SVC_Log_Printf(svc_log_lvl_t level, char const *format, ...) { (void)level; (void)format; }
@@ -38,6 +63,7 @@ bsp_status_t BSP_i2cProbe(uint8_t address, uint32_t timeout) { (void)address; (v
 uint32_t BSP_uptimeMs(void) { return now; }
 /** @brief 模拟所有权，包含未取结果与传感器占用。 */
 bool BSP_spiIsBusy(void) { return owned || sensor_owned; }
+void BSP_spiSetSink(BspSpiDevice dev,void (*sink)(void)) { CHECK(dev==BSP_SPI_FLASH); flash_sink=sink; }
 /** @brief 执行一条 NOR 指令，事务结果到下一次 Process 才可取。 */
 bsp_status_t BSP_spiTransferStart(BspSpiDevice dev, uint8_t const *tx, uint8_t *rx, uint16_t n) {
     uint8_t cmd = tx[0];
@@ -46,14 +72,19 @@ bsp_status_t BSP_spiTransferStart(BspSpiDevice dev, uint8_t const *tx, uint8_t *
     if (BSP_spiIsBusy()) { return BSP_ERR_BUSY; }
     CHECK(dev == BSP_SPI_FLASH && n > 0U && n <= APP_CFG_SPI_TRANSFER_MAX);
     owned = true; ready = false; transaction_result = io_error ? BSP_ERR_IO : BSP_OK;
+    dma_notify_pending=flash_sink!=NULL;
     memset(rx, 0xFF, n);
     if (io_error) { return BSP_OK; }
+    CHECK(!power_wait || (uint32_t)(now-power_ready_ms)>=1U); power_wait=false;
+    if(cmd==0xABU) { CHECK(n==1U); chip_sleep=false; power_ready_ms=now; power_wait=true; ++wake_commands; return BSP_OK; }
+    CHECK(!chip_sleep);
     if (cmd == 0x05U) {
         ++polls; rx[1] = (uint8_t)((chip_busy || never_ready ? 1U : 0U) | (wel ? 2U : 0U));
         if (chip_busy) { --chip_busy; }
     } else {
         CHECK(!chip_busy && !never_ready);
-        if (cmd == 0x9FU) { CHECK(n == 4U); rx[1] = 0xEFU; rx[2] = id_type; rx[3] = 0x16U; }
+        if(cmd==0xB9U) { CHECK(n==1U); chip_sleep=true; power_ready_ms=now; power_wait=true; ++sleep_commands; }
+        else if (cmd == 0x9FU) { CHECK(n == 4U); rx[1] = 0xEFU; rx[2] = id_type; rx[3] = 0x16U; }
         else if (cmd == 0x06U) { CHECK(n == 1U); wel = true; }
         else if (cmd == 0x03U) { CHECK(addr + n - 4U <= sizeof(media)); memcpy(rx + 4U, media + addr, n - 4U); }
         else if (cmd == 0x02U || cmd == 0x20U) {
@@ -77,12 +108,13 @@ void BSP_spiProcess(void) { if (owned) { ready = true; } }
 /** @brief 非所有者不得取走 Flash 事务结果。 */
 bool BSP_spiResult(BspSpiDevice dev, bsp_status_t *result) {
     if (!owned || !ready || dev != BSP_SPI_FLASH) { return false; }
-    *result = transaction_result; owned = false; return true;
+    *result = transaction_result; owned = false; dma_notify_pending=false; return true;
 }
 /** @brief 模拟 MCU 重启，保留 NOR 字节，不保留进程内状态。 */
 static void reboot(void) {
     owned = ready = sensor_owned = wel = cut = io_error = never_ready = false;
-    chip_busy = 0; cut_after = -1; SVC_ConfigJournal_Init(&SVC_configJournal);
+    chip_busy = 0; power_wait=false; cut_after = -1; SVC_ConfigJournal_Init(&SVC_configJournal);
+    flash_sink=NULL; dma_notify_pending=false;
 }
 /** @brief 推进实际服务直到完成或模拟掉电。 */
 static void runJournal(void) {
@@ -141,6 +173,17 @@ static void actorTests(void) {
     CHECK(STORE_instance.saved==1U && STORE_instance.param.dirty && !App_Store_IsIdle());
     for (budget=0U;budget<2000U && !App_Store_IsIdle();++budget) { actorTick(); }
     CHECK(App_Store_IsIdle() && STORE_instance.saved==2U);
+#if APP_CFG_STOP_ENABLE != 0U
+    for(budget=0U;budget<2000U && !DRV_Storage_IsSleeping();++budget) { actorTick(); }
+    CHECK(DRV_Storage_IsSleeping() && !STORE_instance.tick.ctr);
+    { AppPowerRequestEvt e={{SYS_POWER_PREPARE_SIG,0U,0U},7U};
+      (void)AO_Store->handler(AO_Store,&e.super); CHECK(lastVote.ready && lastVote.epoch==7U);
+      CHECK(App_Store_SetName("transintvl","3")==SVC_OK);
+      (void)AO_Store->handler(AO_Store,&e.super); CHECK(!lastVote.ready);
+      QEvt edit={STORE_CMD_SIG,0U,0U}; (void)AO_Store->handler(AO_Store,&edit); CHECK(STORE_instance.tick.ctr);
+      for(budget=0U;budget<2000U && !App_Store_IsIdle();++budget) { actorTick(); } }
+    puts("PASS STOP actual Store: confirmed Flash sleep stops timer, dirty veto, edit event restores commit progress");
+#endif
     reboot(); CHECK(loadValue()==3U);
     Store_ctor(); Store_start();
     for (budget=0U;budget<2000U && !App_Store_ConfigResolved();++budget) { actorTick(); }
@@ -182,6 +225,36 @@ static void testSchemaMigration(void) {
     CHECK(strcmp(SVC_Param_Value(&restored,SVC_PARAM_MEASUREMENT_MODE),"3")==0);
     CHECK(strcmp(SVC_Param_Value(&restored,SVC_PARAM_REPORT_MASK),"15")==0);
     puts("PASS legacy 8-field record migration preserves identity/period and adds mode/mask defaults");
+}
+/** @brief 实际B9/AB与Store作业边界；超时不等于芯片空闲。 */
+static void testPower(void) {
+    unsigned i,base; uint8_t byte;
+    reboot(); now+=5000U; CHECK(DRV_Storage_ProbeStart()==DRV_OK); runDriver();
+    CHECK(DRV_Storage_Result()==DRV_OK); /* 延迟首次使用不能沿用Init时的唤醒预算。 */
+    base=sleep_commands; DRV_Storage_SetIdle(true); sensor_owned=true;
+    for(i=0;i<3U;++i) { now+=10U; DRV_Storage_Process(); CHECK(!owned && sleep_commands==base); }
+    sensor_owned=false; chip_busy=3;
+    for(i=0;i<30U && !DRV_Storage_IsSleeping();++i) { now+=10U; DRV_Storage_Process(); }
+    CHECK(chip_sleep && DRV_Storage_IsSleeping() && sleep_commands==base+1U);
+    base=polls;
+    for(i=0;i<5U;++i) { now+=10U; DRV_Storage_Process(); CHECK(polls==base && !owned); }
+    CHECK(DRV_Storage_ReadStart(0U,&byte,1U)==DRV_OK); runDriver();
+    CHECK(!chip_sleep && DRV_Storage_Result()==DRV_OK);
+    /* B9已经提交但结果未收，新的读取必须先收B9，再AB，不覆盖IO缓冲。 */
+    DRV_Storage_SetIdle(true); base=sleep_commands;
+    for(i=0;i<20U && sleep_commands==base;++i) { now+=10U; DRV_Storage_Process(); }
+    CHECK(owned && chip_sleep); CHECK(DRV_Storage_ReadStart(0U,&byte,1U)==DRV_OK); runDriver();
+    CHECK(!chip_sleep && DRV_Storage_Result()==DRV_OK);
+    DRV_Storage_SetIdle(true);
+    for(i=0;i<20U && !DRV_Storage_IsSleeping();++i) { now+=10U; DRV_Storage_Process(); }
+    CHECK(chip_sleep); base=wake_commands; reboot(); CHECK(chip_sleep);
+    CHECK(DRV_Storage_ProbeStart()==DRV_OK); runDriver(); CHECK(wake_commands==base+1U && !chip_sleep);
+    never_ready=true; CHECK(DRV_Storage_ProbeStart()==DRV_OK); runDriver(); CHECK(DRV_Storage_Result()==DRV_ERR_TIMEOUT);
+    base=sleep_commands; DRV_Storage_SetIdle(true);
+    for(i=0;i<150U;++i) { now+=10U; DRV_Storage_Process(); }
+    CHECK(sleep_commands==base && !chip_sleep && !owned); never_ready=false;
+    CHECK(DRV_Storage_ProbeStart()==DRV_OK); runDriver(); CHECK(DRV_Storage_Result()==DRV_OK);
+    puts("PASS B9/AB timing, no asleep status polling, busy/error guard, sleep-race read, shared SPI and asleep MCU reset");
 }
 int main(void) {
     uint8_t bytes[20], readback[20]; unsigned i, v; uint32_t p0;
@@ -248,6 +321,7 @@ int main(void) {
     puts("PASS IO failure preserves old copy; shared-SPI BUSY and yield window");
     actorTests();
     testSchemaMigration();
+    testPower();
     printf("PASS ALL: 267 power-cut cases; program=%lu erase=%lu polls=%lu\n",
            (unsigned long)programs, (unsigned long)erases, (unsigned long)polls);
     return 0;

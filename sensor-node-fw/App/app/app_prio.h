@@ -6,7 +6,7 @@
 *
 * 规则：
 *   - 0 被 QP 保留（QF_MAX_ACTIVE 范围是 1..16），必须留空
-*   - 优先级数值越小越优先（QP 语义），每个 AO 唯一
+*   - AO优先级数值越大越优先（QV取就绪集合最大值），与NVIC数值方向相反
 *   - 新增 AO 时在 APP_MAX_PRIO 之前追加一项，并同步更新
 *     docs_sensor/04-任务调度.md#AO 一览
 *===========================================================================*/
@@ -20,8 +20,8 @@ enum AppActorPrio {
     APP_HEARTBEAT_PRIO,     /* AO_Heartbeat：周期心跳日志 */
     APP_BLE_PRIO,           /* AO_Ble：蓝牙配置、协议和上报 */
     APP_MODEM_PRIO,         /* AO_Modem：4G 入网、MQTT 与云业务 */
-    APP_STORE_PRIO,         /* AO_Store：掉电参数存储（后台作业，最低优先级） */
-    APP_SYSTEM_PRIO,        /* AO_System：系统级动作（延迟复位，只做检查）   */
+    APP_STORE_PRIO,         /* AO_Store：持久存储作业，优先于通信及采样AO */
+    APP_SYSTEM_PRIO,        /* AO_System：最高AO优先级，检查/协调后尽快返回 */
     APP_MAX_PRIO
 };
 

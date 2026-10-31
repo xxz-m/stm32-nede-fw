@@ -20,6 +20,8 @@ try {
                  'App\component\modem\modem_command.c',
                  'App\component\modem\backend\modem_mn316.c',
                  'App\component\modem\backend\modem_ml307c.c',
+                 'App\component\modem\backend\modem_ml307c_verify.c',
+                 'App\component\modem\backend\modem_ml307c_verify_parse.c',
                  'App\component\modem\backend\modem_nt26.c',
                  'App\tools\tests\button_test.c') | ForEach-Object { Join-Path $projectRoot $_ }
     $testExe = Join-Path $taskWorkDir 'button_test.exe'

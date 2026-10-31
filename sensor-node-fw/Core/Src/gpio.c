@@ -51,14 +51,39 @@ void MX_GPIO_Init(void)
   __HAL_RCC_GPIOB_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOB, VG6_EN_Pin|MN316_EN_Pin, GPIO_PIN_SET);
+  HAL_GPIO_WritePin(GPIOB, VG6_EN_Pin|MODEM_CORE_EN_Pin|MN316_EN_Pin, GPIO_PIN_SET);
 
-  /*Configure GPIO pins : VG6_EN_Pin MN316_EN_Pin */
-  GPIO_InitStruct.Pin = VG6_EN_Pin|MN316_EN_Pin;
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(FLASH_CS_GPIO_Port, FLASH_CS_Pin, GPIO_PIN_SET);
+
+  /*Configure GPIO pins : PC0 ADC_BAT_CTRL_Pin */
+  GPIO_InitStruct.Pin = GPIO_PIN_0|ADC_BAT_CTRL_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_ANALOG;
+  HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+
+  /*Configure GPIO pins : VG6_EN_Pin MODEM_CORE_EN_Pin MN316_EN_Pin */
+  GPIO_InitStruct.Pin = VG6_EN_Pin|MODEM_CORE_EN_Pin|MN316_EN_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
+  /*Configure GPIO pin : REPORT_KEY_Pin */
+  GPIO_InitStruct.Pin = REPORT_KEY_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING_FALLING;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  HAL_GPIO_Init(REPORT_KEY_GPIO_Port, &GPIO_InitStruct);
+
+  /*Configure GPIO pin : FLASH_CS_Pin */
+  GPIO_InitStruct.Pin = FLASH_CS_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(FLASH_CS_GPIO_Port, &GPIO_InitStruct);
+
+  /* EXTI interrupt init*/
+  HAL_NVIC_SetPriority(EXTI15_10_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(EXTI15_10_IRQn);
 
 }
 

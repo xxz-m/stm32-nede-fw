@@ -5,6 +5,9 @@
  * NOTE (再生成)：基线配置登记在 .ioc；BSP 重申 DMA 通道与设备配置，不依赖生成句柄。
  *===========================================================================*/
 #include "bsp_spi_internal.h"
+#if APP_CFG_SPI_DMA_IRQ_PRIO < 3U || APP_CFG_SPI_DMA_IRQ_PRIO > 15U
+#error "SPI DMA IRQ priority must be QF-aware (3..15)"
+#endif
 
 BspSpiEntry BSP_spiDevices[BSP_SPI_DEVICE_COUNT];
 
@@ -106,12 +109,12 @@ bsp_status_t BSP_spiDeviceConfigure(BspSpiDevice device, BspSpiConfig const *con
     return BSP_OK;
 }
 
-/** @brief 初始化共享 SPI1；DMA 正常模式由事务模块配置，不使能 DMA/SPI IRQ。 */
+/** @brief 初始化共享SPI1及DMA通知IRQ；具体事务只为已注册sink的设备开启中断源。 */
 bsp_status_t BSP_spiInit(void) {
     GPIO_InitTypeDef gpio = {0};
     BspSpiConfig const flash = { BSP_SPI_PORT_A, APP_CFG_FLASH_CS_PIN,
                                  APP_CFG_FLASH_SPI_MODE, APP_CFG_FLASH_SPI_DIVIDER };
-    /* SCL3300-D01：片选 PA4（用户 2026-10-10 确认），模式 0、APB2/32 = 2.25 MHz。
+    /* SCL3300-D01：片选PA4（用户2026-10-10确认），模式0、APB2/16=3MHz。
      * 与 Flash 同为 Mode 0，因此共享 SPI1 时不需要在事务间切换模式，
      * 只由事务模块按设备重写 CR1 的分频位。 */
     BspSpiConfig const sensor = { (BspSpiPort)APP_CFG_SCL3300_CS_PORT, APP_CFG_SCL3300_CS_PIN,
@@ -135,5 +138,9 @@ bsp_status_t BSP_spiInit(void) {
     gpio.Pull = GPIO_NOPULL;
     HAL_GPIO_Init(GPIOA, &gpio);
     SPI1->CR2 = 0U;
+    /* NOTE (QP安全)：与.ioc保持优先级5；ISR只经过装配注入的sink投事件。 */
+    HAL_NVIC_SetPriority(DMA1_Channel2_IRQn,APP_CFG_SPI_DMA_IRQ_PRIO,0U);
+    HAL_NVIC_SetPriority(DMA1_Channel3_IRQn,APP_CFG_SPI_DMA_IRQ_PRIO,0U);
+    HAL_NVIC_EnableIRQ(DMA1_Channel2_IRQn); HAL_NVIC_EnableIRQ(DMA1_Channel3_IRQn);
     return BSP_OK;
 }

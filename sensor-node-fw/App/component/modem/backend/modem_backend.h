@@ -87,6 +87,9 @@ typedef enum {
      *   追加在 IP_ADDRESS 之后的 op 自然归入 MODEM_COMPONENT_MQTT，无需改核心。
      *   （`MODEM_OP_PDP` 与上面这组探测 op 例外：它们语义上属于「入网」阶段，
      *   stateOfOp() 里单独放行到 MODEM_COMPONENT_NETWORK，只是为了让状态显示准确。） */
+    MODEM_OP_PUBLISH_SCAN,      /* 读取现存发布槽，识别需要清理的旧配置 */
+    MODEM_OP_PUBLISH_PRUNE,     /* 仅清空已识别的多余发布槽 */
+    MODEM_OP_PUBLISH_VERIFY,    /* 登记后读回，确认只保留预期发布路由 */
     MODEM_OP_COUNT
 } ModemOp;
 
@@ -216,6 +219,7 @@ extern ModemBackend const Modem_Mn316_Backend;
 extern ModemBackend const Modem_Nt26_Backend;
 #elif (MODEM_COMPONENT_BACKEND == MODEM_BACKEND_ML307C)
 extern ModemBackend const Modem_Ml307c_Backend;
+extern ModemBackend const Modem_Ml307cVerify_Backend;
 #else
 #error "APP_CFG_MODEM_BACKEND 取值无效：只能是 APP_CFG_MODEM_BACKEND_MN316、APP_CFG_MODEM_BACKEND_NT26 或 APP_CFG_MODEM_BACKEND_ML307C"
 #endif

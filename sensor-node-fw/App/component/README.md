@@ -2,9 +2,21 @@
 title: 可移植通信组件规范
 status: 进行中
 owner: 待填
-updated: 2026-10-17
+updated: 2026-10-29
 ---
 # 可移植通信组件规范
+
+2026-10-29（#170）：用户实机日志显示历史恢复在58.900秒完成，62.060秒开4G；72.013秒认证查询`AT+MQTTAUTH=1`返回CME4，触发完整配置与83.011秒模组RESET，未见MCU二次开机。现按手册155页示例改为`AT+MQTTAUTH=1?`，仍须完整读回核验，错误继续安全回退；带问号形式的实机成功待验。另修正历史尚未开始恢复/待通知不可声明空闲，Store在无介质时不等待无法开始的历史；新增历史加载起点及每10秒准备状态日志。具体证据、主机复现及L5边界见 [[14-低功耗方案#7.6 首次等待、认证查询与峰值电流判读（2026-10-29）]]、[[08-改动日志]] #170。
+
+2026-10-29（#169，按用户确认）：生产仅订阅`command`，仅发布`properties/report`与`command/reply`，保留原槽号1/5；旧属性读/写及状态应答不再分配发布ID。ML307C核验仍11步，发现多余非空发布槽则回退含迁移的20步完整计划：读清单→只清空多余槽→登记2条→读回确认→RESET生效；空槽不重写。其它网络通道不改。正常首条立即FIFO、后续60秒、10秒/0D窗口及采样保存规则不变。验证见 [[14-低功耗方案#7.5 精简发布路由怎么验证（2026-10-29）]] 和 [[08-改动日志]] #169。
+
+2026-10-29（#167，按用户确认）：正常在线窗口由60秒缩短为10秒，从首条模组发布成功开始计时；0D分钟延长、覆盖/取消及最多30秒网络收尾保留。ML307C每次Start先执行11步只读配置核验：AT、CSQ、任务/服务器/平台/认证/消息头/路由、订阅及发布清单、通道状态。全部一致且通道1在线才复用，不重写配置、不发RESET；任一关键项缺失/不一致/错误/截断或20秒候网预算耗尽，回退完整计划（#169已增迁移检查为20步）。主题清单必须等独立最终OK，不能用含OK的NET通知代替；核验开关`APP_CFG_MODEM_STARTUP_VERIFY_ENABLE=0`可恢复原启动路径。历史首条已按#168立即FIFO，后续每60秒补传、正常分钟采样与3次/120秒联网预算不变，未缩短BLE窗口。配置复用及实际省电量仍需L5。
+
+2026-10-17阶段B及用户日志选择（#159）：按用户“不需要认证日志脱敏”撤回#158的MQTTAUTH/MQTTCFG/认证失败摘要隐藏，恢复原调试开关行为，AGENTS登记本地认证调试回显例外。BLE新增`IsIdle/Stop`：空闲检查AT、广播命令、发送队列和接收半帧；Stop在App完成UART收尾后清理会话但保留Port/配置，不跨层操作供电。已有连接的保留由App判断，窗口外断开后才停播/关电。验证`workflow_test.ps1 -Backend ML307C -Devices`18+4+2组、`-Power`18+7+2组、MN31615组通过，L1及L5遗留见#159。
+
+2026-10-17 PB8补接（#157）：用户确认当前ML307C板PB8/`NB_RESET`直连6脚EN，低/悬空通电、高断电。BSP先PB9高再PB8低启动，完成既有收尾后PB8高再PB9低关闭，不是复位脉冲。`.ioc`登记初始高输出，`APP_CFG_MODEM_CORE_EN_ENABLE`默认仅当前ML307C启用，旧板不推测极性。组件协议/AO窗口不变。验证`workflow_test.ps1 -Backend ML307C -Power`，UART模型增加EN极性/顺序与忙时不变检查；L5需核对电平和掉电注入。
+
+2026-10-17阶段A（#156）：`modem_lifecycle.c`提供SetDraining/IsIdle/Stop。收尾禁止新后台作业，既有命令/回复/发布继续；Stop撤销网络作业，取消发布产出失败终态供App保留原历史，保留配置与测量，Start清理旧邮箱再建连接。组件仍仅依赖标准C与Port。App独立电源策略和BSP UART原子关闭/高阻由各自层负责，组件不碰GPIO或Store。怎么验证：`powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/workflow_test.ps1 -Backend ML307C -Power`（18组既有workflow+7组实际AO事件链+2组真实UART边界模型），另跑`-Backend MN316`15组；L1与L5遗留见 [[08-改动日志]] #156。
 
 2026-10-17取消位置业务（#152）：用户明确不再发送位置，App停止周期LBS请求；组件组包及旧get属性读取不输出经纬度，旧Flash记录含坐标也不上传。掩码bit0仅保留信号与小区，其他类别不变。定位API/后端诊断与历史坐标槽保留兼容，正常业务不触发定位；主机workflow验证15种选择和含旧有效坐标的StoredReport均无位置字段。
 
@@ -24,7 +36,7 @@ updated: 2026-10-17
 
 ## 当前 4G 后端（2026-10-15）
 
-默认度云 ML307C-DTU（用户确认此前成品板），USART3 115200；历史 MN316 参考保留。连接计划 17 步，AT+RESET 软件复位生效；自动断电禁用。会话查询复用 CHANNEL_STATE，后端 DTUSTATE 通道 1 的 1/0 映射为公共 5/2，负值、其他通道与无效结果拒绝。App 每 60 s 请求复核；NET ERROR 或本通道 MQTT-CONNECT 通知触发风险复核，在线期 VERSION 表示启动后旧会话失效。RECV 也校验通道 1，原 JSON 业务协议保持。
+默认度云 ML307C-DTU（用户确认此前成品板），USART3 115200；历史 MN316 参考保留。核验11步，完整迁移计划20步，AT+RESET 软件复位生效；自动断电禁用。会话查询复用 CHANNEL_STATE，后端 DTUSTATE 通道 1 的 1/0 映射为公共 5/2，负值、其他通道与无效结果拒绝。App 每 60 s 请求复核；NET ERROR 或本通道 MQTT-CONNECT 通知触发风险复核，在线期 VERSION 表示启动后旧会话失效。RECV 也校验通道 1，原 JSON 业务协议保持。
 
 主机验证：`powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/workflow_test.ps1 -Backend ML307C`，旧后端回归用 `-Backend MN316`。还需 Keil L1 与新板 L5；原 DTU 持久主题和实际 keepalive 需读回，不能把本工程的 MN316 保活宏当成 ML307C 配置已生效。
 
@@ -481,7 +493,7 @@ MN316 是**标准 3GPP 系**模组（`+CPIN?` / `+CGATT?` / `+CGDCONT?` / `+CGPA
 
 连接计划有十几个步骤，成功路径上不打日志，上板时很容易只看到「一直没动静」。因此 `modem_component.c` 在每一步的**结论处**打一条 trace（走 `ModemPort.trace`，受 `APP_CFG_MODEM_TRACE_ENABLE` 与 `APP_CFG_LOG_LEVEL` 控制，编译期可整体消失）。
 
-**成功只打进度，命令与应答只在异常路径出现**（2026-09-19 按使用反馈调整）：成功时每步都带上 `cmd`/`rx` 会把串口刷满——连接计划十几步（ML307C 17 步、**MN316 23 步**——2026-09-27 在 `IP_ADDRESS` 之后插了一步只读的 PDP/APN 诊断、2026-09-28 又在 `MQTT_STATE` 之前插了一步 `AT+MQTTCFG?` 读回比对），主题步还要按主题逐条展开，一次连接就是二十多行；而排查时真正要看的只是「卡在第几步」。所以（下面的例子取自 ML307C 的 17 步，`N` 以实际日志为准）：
+**成功只打进度，命令与应答只在异常路径出现**（2026-09-19 按使用反馈调整）：成功时每步都带上 `cmd`/`rx` 会把串口刷满——连接计划十几步（ML307C当前20步、**MN316 23 步**——2026-09-27 在 `IP_ADDRESS` 之后插了一步只读的 PDP/APN 诊断、2026-09-28 又在 `MQTT_STATE` 之前插了一步 `AT+MQTTCFG?` 读回比对），主题步还要按主题逐条展开，一次连接就是二十多行；而排查时真正要看的只是「卡在第几步」。所以（下面的历史例子取自 ML307C 的旧17步，`N` 以实际日志为准）：
 
 ```text
 4g-core: connecting, 17 steps                                  ← 连接开始时给出总步数
@@ -669,7 +681,7 @@ UART RX ISR 只把字节放进接收环形缓冲；TX ISR 只推进发送队列�
 
 ### 当前 STM32 接线
 
-`AO_Modem` 是 QP 适配者：以 `APP_CFG_MODEM_PROCESS_PERIOD_MS`（20 ms）时间事件推进组件，通过动态事件接收 `AO_Sensor` 的不可变采样快照，在线后按配置周期置上报与小区刷新请求。BSP 在 `APP_CFG_MODEM_UART_ID` 指定的那一路串口（**当前 USART3 = PB10/PB11**，2026-09-20 与 BLE 对调）上提供单生产者/单消费者 RX 环形缓冲和中断 TX 队列（`BSP_modemUartInit(port, id)/SetSink/RxComplete/TxComplete/Error`），并在初始化时拉高 `MN316_EN`(PB9) 给模组上电（`NB_RESET`/PB8 按用户决定保持悬空）。模组不存在、SIM 未就绪或通道起不来时，组件进入 `FAILED`，`AO_Modem` 只记录一次诊断日志并按配置重连；**连接次数用尽后保持供电，重新计数并继续 AT 重连**（见上一节的第 3 层），不再永久沉默，不影响其他 AO。`APP_CFG_MODEM_ENABLE=0` 时组件与 BSP 都不参与编译，事件池、sink 注册与 AO 装配一并消失（**2026-09-20 起为 1，模组 MN316，AT 口 9600**）。
+`AO_Modem` 是 QP 适配者：以 `APP_CFG_MODEM_PROCESS_PERIOD_MS`（20 ms）时间事件推进组件，通过动态事件接收 `AO_Sensor` 的不可变采样快照，在线后按配置周期置上报与小区刷新请求。BSP 在 `APP_CFG_MODEM_UART_ID` 指定的那一路串口（**当前 USART3 = PB10/PB11**，2026-09-20 与 BLE 对调）上提供单生产者/单消费者 RX 环形缓冲和中断 TX 队列（`BSP_modemUartInit(port, id)/SetSink/RxComplete/TxComplete/Error`），并在初始化时拉高 `MN316_EN`(PB9) 给模组上电（当前ML307C板PB8为EN，低通电/高断电，旧板复位脚不套用）。模组不存在、SIM 未就绪或通道起不来时，组件进入 `FAILED`，`AO_Modem` 只记录一次诊断日志并按配置重连；**连接次数用尽后保持供电，重新计数并继续 AT 重连**（见上一节的第 3 层），不再永久沉默，不影响其他 AO。`APP_CFG_MODEM_ENABLE=0` 时组件与 BSP 都不参与编译，事件池、sink 注册与 AO 装配一并消失（**2026-09-20 起为 1，模组 MN316，AT 口 9600**）。
 
 ## 验证
 

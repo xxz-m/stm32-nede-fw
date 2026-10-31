@@ -57,8 +57,17 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define ADC_BAT_CTRL_Pin GPIO_PIN_1
+#define ADC_BAT_CTRL_GPIO_Port GPIOC
 #define VG6_EN_Pin GPIO_PIN_1
 #define VG6_EN_GPIO_Port GPIOB
+#define REPORT_KEY_Pin GPIO_PIN_15
+#define REPORT_KEY_GPIO_Port GPIOB
+#define REPORT_KEY_EXTI_IRQn EXTI15_10_IRQn
+#define FLASH_CS_Pin GPIO_PIN_8
+#define FLASH_CS_GPIO_Port GPIOA
+#define MODEM_CORE_EN_Pin GPIO_PIN_8
+#define MODEM_CORE_EN_GPIO_Port GPIOB
 #define MN316_EN_Pin GPIO_PIN_9
 #define MN316_EN_GPIO_Port GPIOB
 

@@ -103,10 +103,10 @@ void I2C1_ER_IRQHandler(void) {
 /** @brief 粗略微秒延时。
 *
 * 只用于总线恢复时拉电平的间隔，精度不重要（I2C 对恢复脉冲只要求 1~10 µs 量级）。
-* 72 MHz 下每次循环约 4 个周期，18 次循环约 1 µs。
+ * 根据实际内核频率取保守循环数，支持48MHz及HSI故障回退。
 */
 static void i2cDelayUs(uint32_t us) {
-    volatile uint32_t n = us * 18U;
+    volatile uint32_t n = us * (SystemCoreClock / 4000000U);
 
     while (n != 0U) {
         --n;

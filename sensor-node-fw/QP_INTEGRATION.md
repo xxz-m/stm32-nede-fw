@@ -1,5 +1,7 @@
 # QP/C 6.9.1（QV 内核）接入说明
 
+2026-10-31（#173）：新增BSP内部`bsp_power_io.c/h`，只在原STOP准入通过后保存GPIO与外设门控、切换睡眠配置，醒后在有界主时钟恢复前还原；未知已配置输出/上下拉输入、SWD/RTC/按键/电源/片选保持。静态时钟/引脚配置仍由`.ioc`定义，本轮只增加运行期STOP配置，不手改Core/Drivers/Qpc或IOC。新增源码已通过`apply_qp_to_keil.ps1`自动加入BSP组，115引用/缺失0；Keil全量0 error/0 warning，Flash138204 B/RAM33184 B、BIN138208 B。`APP_CFG_STOP_IO_ENABLE=0`用于同板对照回退；再生成后仍运行恢复脚本及第14篇§3.5回归。
+
 2026-10-29（#172，用户确认）：APP_CFG_STOP_DEBUG_WINDOW_ENABLE默认0，无任务且原准入满足即STOP；置1恢复开机/PB15唤醒120秒调试窗口，时长宏保留。仅App配置和System逻辑，无IRQ/IOC/集成结构改变。默认0全量L1 0 error/0 warning，Flash136456 B/RAM33128 B、BIN136464 B，L3 114引用/缺失0；主机stop_test.ps1及-DebugWindow均通过4协调/6硬件/1 Node/6队列组。新默认BIN尚未烧录，验收见第14篇§7.8。
 
 2026-10-29（#171，用户确认）：启动只读Flash恢复由SPI DMA完成通知加速，替代旧纯轮询约定。`.ioc`显式启用DMA1_Channel2/3 IRQ优先级5，关闭自动handler生成；入口在bsp_spi_transfer.c，BSP_spiInit重申优先级/使能，App注入Store_spiSink。Core/Qpc不改，RX完成/TX或RX错误只投事件，Sensor仍轮询；原10ms后备、100Hz QP/1kHz HAL保持。生产880扇区模型历史50430→2026ms（非实板），L1 0 error/0 warning、Flash136444 B/RAM33128 B、BIN136448 B；L3 114引用/缺失0、XML/CRLF合法，新增测试BOM1。CubeMX再生成必须保留两IRQ优先级5且不生成重复handler，执行恢复脚本及第14篇§7.7回归；本轮未对工作区再生成Core。

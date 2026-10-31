@@ -1,5 +1,5 @@
 ﻿<# 主机验证STOP协调、时钟/寄存器边界及实际业务AO；不替代Keil与实板电流验收。 #>
-param([string]$Gcc='D:\Qt\Tools\mingw1310_64\bin\gcc.exe',[switch]$DebugWindow)
+param([string]$Gcc='D:\Qt\Tools\mingw1310_64\bin\gcc.exe',[switch]$DebugWindow,[switch]$LegacyIo)
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $testRoot=Join-Path $PSScriptRoot 'tests'
@@ -12,6 +12,7 @@ try {
     $include+=@('App\app','App\bsp','App\driver','App\service','App\component\ble','App\component\modem','App\app_command','Drivers\STM32F1xx_HAL_Driver\Inc') | ForEach-Object { Join-Path $projectRoot $_ }
     $argsBase=@('-std=c11','-O2','-Wall','-Wextra','-Werror','-static','-DTEST_STOP_COORDINATOR','-DTEST_HISTORY_MESSAGES')
     if($DebugWindow) { $argsBase += '-DAPP_CFG_STOP_DEBUG_WINDOW_ENABLE=1' }
+    if($LegacyIo) { $argsBase += '-DAPP_CFG_STOP_IO_ENABLE=0' }
     $argsBase+=@($include | ForEach-Object { '-I'+$_ })
     $exe=Join-Path $taskDir 'stop_test.exe'
     $sources=@('App\app\app_power.c','App\app\system_power.c','App\tools\tests\stop_test.c') | ForEach-Object { Join-Path $projectRoot $_ }
@@ -19,7 +20,8 @@ try {
     if($LASTEXITCODE -ne 0) { throw 'STOP协调测试编译失败' }; & $exe
     if($LASTEXITCODE -ne 0) { throw 'STOP协调回归失败' }
     $exe=Join-Path $taskDir 'stop_hardware_test.exe'
-    $hwArgs=$argsBase+@('-I'+(Join-Path $projectRoot 'Core\Inc'))
+    $hwArgs=$argsBase+@(('-I'+(Join-Path $projectRoot 'Core\Inc')),
+        ('-I'+(Join-Path $projectRoot 'Drivers\CMSIS\Device\ST\STM32F1xx\Include')))
     & $Gcc @hwArgs (Join-Path $testRoot 'stop_hardware_test.c') -o $exe
     if($LASTEXITCODE -ne 0) { throw 'STOP寄存器模型编译失败' }; & $exe
     if($LASTEXITCODE -ne 0) { throw 'STOP寄存器模型回归失败' }

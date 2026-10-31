@@ -940,6 +940,11 @@
               <FilePath>../App/bsp/bsp_power.c</FilePath>
             </File>
             <File>
+              <FileName>bsp_power_io.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/bsp/bsp_power_io.c</FilePath>
+            </File>
+            <File>
               <FileName>bsp_rtc.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/bsp/bsp_rtc.c</FilePath>

@@ -7,7 +7,8 @@
 #define __STM32F1xx_HAL_H
 #define __I2C_H__
 #define BSP_H
-typedef struct { volatile uint32_t CR,CFGR; } TestRcc;
+#define __STM32F1XX_H
+typedef struct { volatile uint32_t CR,CFGR,AHBENR,APB1ENR,APB2ENR,BDCR; } TestRcc;
 typedef struct { volatile uint32_t CRL; } TestRtc;
 typedef struct { volatile uint32_t PR; } TestExti;
 typedef struct { volatile uint32_t ISPR[2],ISER[2]; } TestNvic;
@@ -74,12 +75,13 @@ static TestRtc *rtcAccess(void) { if(!fail_sync) { rtc.CRL|=RTC_CRL_RSF; } retur
 #define CoreDebug (&debug)
 #define FLASH (&flash)
 #define MODIFY_REG(reg,clear,set) ((reg)=((reg)&~(clear))|(set))
+#include "stop_io_test.c"
 static unsigned irq_mask,basepri,timer_init,uart_restore,i2c_restore,notices,stops,wfis;
 static unsigned hi2c1;
 static uint32_t hal_ms=1234U,sleep_ms=60000U,wake_kind=BSP_WAKE_RTC,configured_mockTick;
 static uint64_t raw_ms=100000U;
 static bool spi_busy,i2c_busy,adc_idle=true,uart_idle=true,links_idle=true,pressed;
-static bool timers,alarm,alarm_ok=true,raw_ok=true,uart_ok=true;
+static bool timers,alarm,alarm_ok=true,raw_ok=true,uart_ok=true,skip_stop,tick_suspended;
 uint32_t SystemCoreClock=48000000U;
 static void SystemCoreClockUpdate(void) { SystemCoreClock=((RCC->CFGR&RCC_CFGR_SWS)==RCC_CFGR_SWS_PLL)?48000000U:8000000U; }
 static unsigned HAL_InitTick(unsigned priority) { CHECK(priority>=3U); ++timer_init; return HAL_OK; }
@@ -95,10 +97,16 @@ static unsigned HAL_I2C_Init(unsigned *handle) { CHECK(handle==&hi2c1); ++i2c_re
 #define __DSB() ((void)0)
 static bool QF_noTimeEvtsActiveX(unsigned rate) { (void)rate; return !timers; }
 static void NVIC_ClearPendingIRQ(unsigned irq) { (void)irq; exti.PR=0U; }
-static void HAL_SuspendTick(void) { }
-static void HAL_ResumeTick(void) { }
+static void HAL_SuspendTick(void) { tick_suspended=true; }
+static void HAL_ResumeTick(void) { tick_suspended=false; }
 static void HAL_PWR_EnterSTOPMode(unsigned regulator,unsigned method) {
-    CHECK(regulator==1U && method==1U && irq_mask==1U && !basepri && !mockTick.CTRL);
+    CHECK(regulator==1U && method==1U && irq_mask==1U && !basepri && !mockTick.CTRL && tick_suspended);
+#if APP_CFG_STOP_IO_ENABLE != 0U
+    CHECK(!(rcc.APB2ENR&(RCC_APB2ENR_SPI1EN|RCC_APB2ENR_ADC1EN)));
+    CHECK(!(rcc.APB1ENR&RCC_APB1ENR_I2C1EN) && !(rcc.AHBENR&RCC_AHBENR_DMA1EN));
+    CHECK(!(spi1.CR1&SPI_CR1_SPE) && !(i2c1.CR1&I2C_CR1_PE));
+#endif
+    if(skip_stop) { ++stops; return; }
     ++stops; raw_ms+=sleep_ms;
     /* 模拟STOP退出自动切HSI，同时RTC/按键都可能挂起。 */
     rcc.CFGR &= ~(RCC_CFGR_SW|RCC_CFGR_SWS); rcc.CR &= ~RCC_CR_PLLON;
@@ -120,6 +128,7 @@ void BSP_rtcWakeCancel(void) { alarm=false; }
 uint32_t BSP_uptimeMs(void) { return hal_ms+BSP_powerElapsedMs(); }
 #include "../../bsp/bsp_clock.c"
 #include "../../bsp/bsp_power.c"
+
 static void notice(void) { CHECK(!irq_mask && !basepri); ++notices; }
 static void prepare(void) {
     (void)BSP_powerTakeWake();
@@ -129,7 +138,7 @@ static void prepare(void) {
 static void idle(void) { BSP_powerIdle(); CHECK(!irq_mask && !basepri); }
 int main(void) {
     unsigned before; uint32_t time;
-    BSP_powerSetSink(notice); mockTick.CTRL=7U;
+    ioTests(); BSP_powerSetSink(notice); mockTick.CTRL=7U;
     prepare(); timers=true; idle(); CHECK(!stops && wfis==1U); timers=false;
     prepare(); alarm_ok=false; idle(); CHECK(notices && !stops && (BSP_powerTakeWake()&BSP_WAKE_FALLBACK)); alarm_ok=true;
     prepare(); raw_ok=false; idle(); CHECK(!stops); raw_ok=true;
@@ -141,15 +150,28 @@ int main(void) {
     prepare(); alarm=true; links_idle=false; idle(); CHECK(!stops); links_idle=true;
     prepare(); alarm=true; exti.PR=EXTI_PR_PR15; idle(); CHECK(!stops);
     puts("PASS actual SPI/I2C/ADC/debug and business UART plus pending-edge final hardware veto");
+#if APP_CFG_STOP_IO_ENABLE != 0U
+    prepare(); alarm=true; before=uart_restore; i2c1.SR2=I2C_SR2_BUSY; idle(); i2c1.SR2=0U;
+    CHECK(!stops && uart_restore==before+1U && !tick_suspended && mockTick.CTRL==7U);
+    CHECK(rcc.APB1ENR&RCC_APB1ENR_I2C1EN);
+    CHECK(BSP_powerTakeWake()&BSP_WAKE_FALLBACK);
+    puts("PASS late physical busy cancels after console suspension and restores UART plus both ticks");
+#endif
+    before=uart_restore;
     prepare(); alarm=true; wake_kind=BSP_WAKE_RTC|BSP_WAKE_BUTTON; time=BSP_uptimeMs(); idle();
     CHECK(stops==1U && BSP_uptimeMs()-time==sleep_ms && SystemCoreClock==48000000U);
-    CHECK(configured_mockTick==480000U && mockTick.CTRL==7U && uart_restore==1U);
+    CHECK(configured_mockTick==480000U && mockTick.CTRL==7U && uart_restore==before+1U && !tick_suspended);
     CHECK(BSP_powerTakeWake()==(BSP_WAKE_RTC|BSP_WAKE_BUTTON));
     puts("PASS actual STOP masked restore, simultaneous RTC/button, elapsed compensation and 48MHz 100Hz tick");
+    prepare(); alarm=true; skip_stop=true; time=BSP_uptimeMs(); idle(); skip_stop=false;
+    CHECK(stops==2U && BSP_uptimeMs()==time && SystemCoreClock==48000000U);
+    CHECK(rcc.APB2ENR&RCC_APB2ENR_SPI1EN);
+    puts("PASS pending interrupt skips STOP but still restores IO and clock profile before interrupt delivery");
     prepare(); alarm=true; wake_kind=BSP_WAKE_RTC; fail_pll=true; before=i2c_restore; idle();
-    CHECK(stops==2U && SystemCoreClock==8000000U && configured_mockTick==80000U && i2c_restore==before+1U);
-    CHECK((BSP_powerTakeWake()&BSP_WAKE_CLOCK)!=0U && l_disabled && timer_init==2U);
-    prepare(); alarm=true; idle(); CHECK(stops==2U && (BSP_powerTakeWake()&BSP_WAKE_CLOCK));
+    CHECK(stops==3U && SystemCoreClock==8000000U && configured_mockTick==80000U && i2c_restore==before+1U);
+    CHECK((BSP_powerTakeWake()&BSP_WAKE_CLOCK)!=0U && l_disabled && timer_init==3U);
+    CHECK(rcc.APB2ENR&RCC_APB2ENR_SPI1EN);
+    prepare(); alarm=true; idle(); CHECK(stops==3U && (BSP_powerTakeWake()&BSP_WAKE_CLOCK));
     puts("PASS bounded PLL fault selects HSI/reconfigures clocks and I2C, disables further STOP without reset");
     fail_pll=false; fail_hse=true; CHECK(!BSP_clockRestore() && SystemCoreClock==8000000U);
     fail_hse=false; fail_sync=true; CHECK(!BSP_clockRestore()); fail_sync=false;
@@ -160,5 +182,5 @@ int main(void) {
     BSP_powerWakeIsr(BSP_WAKE_BUTTON); BSP_powerWakeIsr(BSP_WAKE_RELEASE); BSP_powerWakeIsr(BSP_WAKE_RTC);
     CHECK(notices==before+1U && BSP_powerTakeWake()==(BSP_WAKE_BUTTON|BSP_WAKE_RELEASE|BSP_WAKE_RTC));
     puts("PASS IRQ wake coalescing preserves causes without bouncing-event queue flood");
-    puts("STOP hardware tests: 6 groups passed"); return 0;
+    printf("STOP hardware tests: %u groups passed\n",APP_CFG_STOP_IO_ENABLE?11U:8U); return 0;
 }

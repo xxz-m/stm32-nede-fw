@@ -88,6 +88,18 @@
 #endif
 #define APP_CFG_STOP_DEBUG_WINDOW_MS       (120000UL)
 #define APP_CFG_STOP_CLOCK_TIMEOUT_MS      (100U)
+/* STOP前保存并收拢GPIO/外设时钟；0用于实板对照，不改变原睡眠准入。 */
+#ifndef APP_CFG_STOP_IO_ENABLE
+#define APP_CFG_STOP_IO_ENABLE             (1U)
+#endif
+/* 保留SWD、RTC/HSE、按键、PB0输入与电源控制；片选另按BSP登记表保留。 */
+#define APP_CFG_STOP_GPIO_KEEP_A           ((1UL<<13U)|(1UL<<14U))
+#define APP_CFG_STOP_GPIO_KEEP_B           ((1UL<<0U)|(1UL<<1U)|(1UL<<8U)|(1UL<<9U)|(1UL<<15U))
+#define APP_CFG_STOP_GPIO_KEEP_C           ((1UL<<1U)|(1UL<<14U)|(1UL<<15U))
+#define APP_CFG_STOP_GPIO_KEEP_D           ((1UL<<0U)|(1UL<<1U))
+/* 已收尾的UART/SPI/I2C信号；其他脚仅将默认浮空输入切模拟，不改未知输出。 */
+#define APP_CFG_STOP_GPIO_ANALOG_A         ((1UL<<2U)|(1UL<<3U)|(1UL<<5U)|(1UL<<6U)|(1UL<<7U)|(1UL<<9U)|(1UL<<10U))
+#define APP_CFG_STOP_GPIO_ANALOG_B         ((1UL<<6U)|(1UL<<7U)|(1UL<<10U)|(1UL<<11U))
 
 /* 电池电压：PC1 经 Q5 高有效控制 Q9，PC0/ADC1_IN10，10k/10k 分压 --------*/
 #define APP_CFG_BATTERY_ENABLE             (1U)

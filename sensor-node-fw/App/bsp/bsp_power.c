@@ -2,6 +2,7 @@
 #include "bsp.h"
 #include "qpc.h"
 #include "stm32f1xx_hal.h"
+#include "bsp_power_io.h"
 static volatile bool l_prepared;
 static bool l_disabled;
 static uint32_t l_deadline, l_epoch, l_elapsed;
@@ -68,8 +69,14 @@ void BSP_powerIdle(void) {
     }
     if(!BSP_uartStop(true)) { fallback(BSP_WAKE_FALLBACK); return; }
     systick=SysTick->CTRL; SysTick->CTRL=0U; HAL_SuspendTick();
+    if(!BSP_powerIoSuspend()) {
+        HAL_ResumeTick(); SysTick->VAL=0U; SysTick->CTRL=systick;
+        if(!BSP_uartStop(false)) { l_disabled=true; }
+        fallback(l_disabled?BSP_WAKE_CLOCK:BSP_WAKE_FALLBACK); return;
+    }
     /* PRIMASK保持关闭，挂起中断使WFI退出后先恢复时钟，再运行ISR。 */
     __DSB(); HAL_PWR_EnterSTOPMode(PWR_LOWPOWERREGULATOR_ON,PWR_STOPENTRY_WFI);
+    BSP_powerIoResume();
     clock_ok=BSP_clockRestore();
     if(BSP_rtcRelativeMs(&after) && after>=before && after-before<=1800000ULL) {
         l_elapsed+=(uint32_t)(after-before);

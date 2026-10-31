@@ -62,7 +62,7 @@ E:\stm32\sensor-node-fw\
 │   │   │                ble\（VG6328）与 modem\（ML307C/NT26/MN316 + 增量 AT 引擎）
 │   │   ├── bsp\        BSP 板级支持层：bsp.*（QP 钩子、时钟节拍）· bsp_uart.*（USART1 + 异步日志）· bsp_ble_uart.*（BLE 端口，实例由 APP_CFG_BLE_UART_ID 决定，当前 USART2）· bsp_modem_uart.*（4G 端口，实例由 APP_CFG_MODEM_UART_ID 决定，当前 USART3）· bsp_i2c.*（I2C1 非阻塞主机，参数存储用；I2C 中断使能与 IRQ 入口在本文件，不在 .ioc）
 │   │   │                bsp_gpio.*（PB15 按键输入；不包含消抖或业务）
-│   │   │                bsp_rtc.*（LSE/RTC非阻塞同步、UTC与原始相对计时/闹钟）· bsp_power.* / bsp_clock.c（STOP原子准入、有界时钟恢复）
+│   │   │                bsp_rtc.*（LSE/RTC非阻塞同步、UTC与原始相对计时/闹钟）· bsp_power.* / bsp_clock.c（STOP原子准入、有界时钟恢复）· bsp_power_io.*（STOP引脚与外设门控保存恢复）
 │   │   └── tools\      工程与验证脚本（apply_qp_to_keil.ps1、smoke_build.ps1、at_smoke.ps1、battery_test.ps1、button_test.ps1）
 │   │                    history_test.ps1（历史切电恢复、RTC模型及Store事件链）· stop_test.ps1（STOP协调/硬件/Node模型）
 │   ├── ThirdParty\     第三方库（<库名>/{inc,src,LICENSE,README.md}，见其 README.md）
@@ -161,6 +161,7 @@ E:\stm32\sensor-node-fw\
 - **云端主题精简（2026-10-29用户确认）**：生产订阅仅`command`，发布仅`properties/report`与`command/reply`；取消旧属性读/写及状态检查应答路由。ML307C保留发布槽1/5，迁移时只清理本业务通道的多余发布槽并读回确认，不改其它网络通道。
 - **Flash冷恢复事件驱动（2026-10-29用户确认）**：允许SPI1 DMA完成/错误中断以优先级5通知Store推进启动只读恢复，10ms轮询仍负责超时/丢通知后备；ISR不解析或发起下一事务，设备结果所有权不变。每个事件只能有界推进，芯片BUSY/上电等待必须让出；写擦仍保留原等待节奏。同步`.ioc`中DMA1通道2/3中断及禁止生成重复handler的设置，BSP提供入口，保持QP100Hz/HAL1kHz与历史格式/FIFO/掉电保护。
 - **STOP调试窗口开关（2026-10-29用户确认）**：`APP_CFG_STOP_DEBUG_WINDOW_ENABLE`默认0，取消额外调试清醒等待，任务/器件/队列均空闲即按原准入进入STOP；设1才在开机及PB15按键唤醒后保留`APP_CFG_STOP_DEBUG_WINDOW_MS=120000`调试窗口。开关不跳过任何睡眠投票、在途IO/回复或硬件复核，不缩短实际4G/BLE业务窗口。
+- **STOP引脚与外设时钟收尾（2026-10-31用户授权）**：只在原睡眠准入全部满足后，由BSP保存GPIO模式及外设时钟，默认浮空的未用脚和已停用总线脚切模拟输入；保留SWD、LSE/HSE、PB15唤醒、PB0输入、PC1/PB1/PB8/PB9供电控制及已登记SPI片选的模式与输出电平。未知用途的已配置输出/上下拉输入保持原样，不猜硬件。关闭空闲SPI/I2C后门控不必要的外设时钟，保留RAM/Flash访问及RTC/唤醒/调试所需路径；不改RTC源、EXTI映射或QP节拍频率。唤醒后在开放中断前恢复原时钟门控及GPIO，再走有界主时钟/串口恢复；禁止用复位外设或覆盖全端口输出锁存代替保存恢复。提供独立宏回退，实测前不承诺节电数值。
 - **中断规则**：
   - 只有 **QF-aware**（抢占优先级数值 **≥ 3**，F1 为 4 位优先级）的中断才允许调用 QP 服务。
   - ISR 只做三件事：存数据（环形缓冲）、重新装载外设、投递事件；不打印、不解析、不做业务。

@@ -9,6 +9,7 @@
 *   bsp_uart.h/.c   USART1：中断收发、接收环形缓冲、异步日志发送队列
 *   bsp_i2c.h/.c    I2C1：非阻塞中断传输、完成回调、总线恢复（参数存储用）
 *   bsp.c           QP 要求的钩子（QF_onStartup / QV_onIdle / 断言钩子等）
+*   bsp_power_io.*  STOP内部接口：GPIO模式/外设门控保存恢复，不改变器件业务电源状态
 *
 * 约束（见 docs_sensor/07-接口约定.md#BSP 层）：
 *   - 本层头文件不得包含任何上层头文件（App/Service/Driver），也不得暴露 HAL 类型

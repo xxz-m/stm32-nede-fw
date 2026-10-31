@@ -63,8 +63,9 @@ void App_SystemPower_Init(SystemPower *p) {
 #if APP_CFG_STOP_DEBUG_WINDOW_ENABLE != 0U
     p->debug_until=BSP_uptimeMs()+APP_CFG_STOP_DEBUG_WINDOW_MS;
 #endif
-    LOG_I("power: STOP enabled, debug_window_ms=%lu",
-        (unsigned long)(APP_CFG_STOP_DEBUG_WINDOW_ENABLE?APP_CFG_STOP_DEBUG_WINDOW_MS:0U));
+    LOG_I("power: STOP enabled, debug_window_ms=%lu io=%u",
+        (unsigned long)(APP_CFG_STOP_DEBUG_WINDOW_ENABLE?APP_CFG_STOP_DEBUG_WINDOW_MS:0U),
+        (unsigned)APP_CFG_STOP_IO_ENABLE);
 }
 bool App_SystemPower_Handle(SystemPower *p, QEvt const *e, QTimeEvt *tick, bool reboot) {
     uint32_t now=BSP_uptimeMs();

@@ -1,0 +1,10 @@
+; 独立验证：默认从片内 Flash 起点启动，无 Bootloader 与元数据依赖。
+LR_APP 0x08000000 0xF800 {
+ ER_APP 0x08000000 0xF800 {
+  startup_stm32f103xb.o (RESET, +First)
+  *(InRoot$$Sections)
+  .ANY (+RO)
+  .ANY (+XO)
+ }
+ RW_IRAM1 0x20000000 0x5000 { .ANY (+RW +ZI) }
+}

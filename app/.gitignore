@@ -1,0 +1,26 @@
+# app/ 工程本地忽略规则（与仓库根 .gitignore 叠加）
+# 目的：只把可构建的源码、CubeMX/Keil 工程定义与文档纳入基线。
+
+# ---- Keil 输出与本地状态（由 µVision 维护，不进版本管理） ----
+MDK-ARM/app/
+MDK-ARM/Listings/
+MDK-ARM/*.uvoptx
+MDK-ARM/*.uvguix.*
+MDK-ARM/DebugConfig/
+MDK-ARM/RTE/
+
+# ---- Python 工具缓存 ----
+App/tools/**/__pycache__/
+*.pyc
+
+# ---- CMSIS 中本工程未引用的算法包与预编译库（体积大，换机器可重新安装） ----
+Drivers/CMSIS/Lib/
+Drivers/CMSIS/DSP/
+Drivers/CMSIS/NN/
+Drivers/CMSIS/RTOS/
+Drivers/CMSIS/RTOS2/
+Drivers/CMSIS/Core_A/
+Drivers/CMSIS/docs/
+
+# ---- 构建产物 ----
+build/

@@ -69,6 +69,8 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
+  BSP_resetSleepBoot();
+  BSP_faultEarlyInit();
 
   /* USER CODE END 1 */
 
@@ -197,10 +199,7 @@ void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
-  __disable_irq();
-  while (1)
-  {
-  }
+  BSP_faultHal();
   /* USER CODE END Error_Handler_Debug */
 }
 #ifdef USE_FULL_ASSERT

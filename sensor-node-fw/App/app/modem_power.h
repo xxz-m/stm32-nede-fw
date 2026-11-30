@@ -6,17 +6,19 @@
 typedef enum { MODEM_POWER_OFF, MODEM_POWER_STARTING, MODEM_POWER_ONLINE, MODEM_POWER_DRAIN } ModemPowerState;
 typedef struct {
     ModemPowerState state;
-    uint64_t now, budget, normal_until, hold_until, drain_until;
+    uint64_t now, budget, normal_until, hold_until, drain_until, progress_until;
     uint32_t last_tick;
-    bool published, recovering;
+    bool published, recovering, work_pending;
 } ModemPower;
 /** @brief 初始化相对时钟；不依赖RTC UTC，不改变采样主周期。 */
 void App_ModemPower_Init(ModemPower *, uint32_t tick);
 /** @brief 累计32位毫秒回绕并检查期限，调用间隔必须小于一次完整回绕。 */
 void App_ModemPower_Tick(ModemPower *, uint32_t tick);
+/** @brief 所属AO提交历史/采样/持久确认快照；只更新忙标志，不续进展期限。 */
+void App_ModemPower_Work(ModemPower *, bool pending);
 /** @brief 仅OFF接受新一轮，合并已在线或收尾中的请求。 */
 bool App_ModemPower_Wake(ModemPower *);
-/** @brief 首次发布成功开启正常窗口；后续发布不续期。 */
+/** @brief 每次发布成功刷新末条通信窗口与补传进展期限；待发清空后才按窗口下线。 */
 void App_ModemPower_Published(ModemPower *);
 /** @brief 在线故障另开有限恢复预算，保留原在线期限。 */
 void App_ModemPower_Link(ModemPower *, bool ready);

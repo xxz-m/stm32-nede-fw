@@ -70,9 +70,9 @@
             <nStopU2X>0</nStopU2X>
           </BeforeCompile>
           <BeforeMake>
-            <RunUserProg1>0</RunUserProg1>
+            <RunUserProg1>1</RunUserProg1>
             <RunUserProg2>0</RunUserProg2>
-            <UserProg1Name></UserProg1Name>
+            <UserProg1Name>powershell -NoProfile -ExecutionPolicy Bypass -File "../App/tools/fault_build.ps1"</UserProg1Name>
             <UserProg2Name></UserProg2Name>
             <UserProg1Dos16Mode>0</UserProg1Dos16Mode>
             <UserProg2Dos16Mode>0</UserProg2Dos16Mode>
@@ -81,9 +81,9 @@
           </BeforeMake>
           <AfterMake>
             <RunUserProg1>1</RunUserProg1>
-            <RunUserProg2>0</RunUserProg2>
+            <RunUserProg2>1</RunUserProg2>
             <UserProg1Name>fromelf --bin --output "$L@L.bin" "#L"</UserProg1Name>
-            <UserProg2Name></UserProg2Name>
+            <UserProg2Name>powershell -NoProfile -ExecutionPolicy Bypass -File "../App/tools/fault_build.ps1" -Archive</UserProg2Name>
             <UserProg1Dos16Mode>0</UserProg1Dos16Mode>
             <UserProg2Dos16Mode>0</UserProg2Dos16Mode>
             <nStopA1X>0</nStopA1X>
@@ -362,16 +362,16 @@
             </VariousControls>
           </Aads>
           <LDads>
-            <umfTarg>1</umfTarg>
+            <umfTarg>0</umfTarg>
             <Ropi>0</Ropi>
             <Rwpi>0</Rwpi>
             <noStLib>0</noStLib>
             <RepFail>1</RepFail>
-            <useFile>0</useFile>
+            <useFile>1</useFile>
             <TextAddressRange></TextAddressRange>
             <DataAddressRange></DataAddressRange>
             <pXoBase></pXoBase>
-            <ScatterFile></ScatterFile>
+            <ScatterFile>../App/bsp/fault_memory.sct</ScatterFile>
             <IncludeLibs></IncludeLibs>
             <IncludeLibsPath></IncludeLibsPath>
             <Misc></Misc>
@@ -635,6 +635,11 @@
               <FilePath>../App/app/app.c</FilePath>
             </File>
             <File>
+              <FileName>app_health.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/app/app_health.c</FilePath>
+            </File>
+            <File>
               <FileName>app_power.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/app/app_power.c</FilePath>
@@ -703,6 +708,11 @@
               <FileName>modem_clock.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/app/modem_clock.c</FilePath>
+            </File>
+            <File>
+              <FileName>modem_fault.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/app/modem_fault.c</FilePath>
             </File>
             <File>
               <FileName>modem_history.c</FileName>
@@ -920,6 +930,21 @@
               <FilePath>../App/bsp/bsp_clock.c</FilePath>
             </File>
             <File>
+              <FileName>bsp_fault.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/bsp/bsp_fault.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_fault_query.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/bsp/bsp_fault_query.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_fault_record.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/bsp/bsp_fault_record.c</FilePath>
+            </File>
+            <File>
               <FileName>bsp_gpio.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/bsp/bsp_gpio.c</FilePath>
@@ -928,6 +953,11 @@
               <FileName>bsp_i2c.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/bsp/bsp_i2c.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_i2c_disabled.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/bsp/bsp_i2c_disabled.c</FilePath>
             </File>
             <File>
               <FileName>bsp_modem_uart.c</FileName>
@@ -943,6 +973,21 @@
               <FileName>bsp_power_io.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/bsp/bsp_power_io.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_reset_sleep.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/bsp/bsp_reset_sleep.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_reset_sleep_io.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/bsp/bsp_reset_sleep_io.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_reset_sleep_ticket.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/bsp/bsp_reset_sleep_ticket.c</FilePath>
             </File>
             <File>
               <FileName>bsp_rtc.c</FileName>
@@ -963,6 +1008,11 @@
               <FileName>bsp_uart.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/bsp/bsp_uart.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_watchdog.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/bsp/bsp_watchdog.c</FilePath>
             </File>
           </Files>
         </Group>

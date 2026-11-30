@@ -21,6 +21,7 @@
 *===========================================================================*/
 #include "node.h"
 #include "app_power.h"
+#include "app_health.h"
 #include "app_signals.h"
 #include "app_prio.h"
 #include "bsp.h"
@@ -213,6 +214,14 @@ void Node_uartRxIsrSink(uint8_t byte) {
 * （见 06-协议格式.md）；心跳由独立 AO_Heartbeat 负责，本 AO 不再需要状态跳转。
 */
 QState Node_state_Active(Node * const me, QEvt const * const e) {
+    static uint32_t health_progress;
+    static bool health_needed;
+    bool health_need=false;
+    if((health_need && !health_needed) || e->sig==SYS_POWER_RESUME_SIG || e->sig==Q_ENTRY_SIG) { health_progress=BSP_uptimeMs(); }
+    health_needed=health_need;
+    if(App_Health_Request(e,0U,health_need,health_progress)) { return Q_HANDLED(); }
+    if(e->sig==NODE_RX_BYTE_SIG) { health_progress=BSP_uptimeMs(); }
+    if(e->sig>=Q_USER_SIG && e->sig!=SYS_POWER_PREPARE_SIG && e->sig!=SYS_POWER_RESUME_SIG) { BSP_faultCheckpoint(0U,e->sig,BSP_FAULT_STAGE_EVENT,0U); }
     QState status;
 
     switch (e->sig) {

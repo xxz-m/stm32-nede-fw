@@ -72,16 +72,8 @@ void QV_onIdle(void) {
 * @brief QP 断言失败钩子（致命错误）。
 */
 Q_NORETURN Q_onError(char const * const module, int_t const id) {
-    __disable_irq();
-    BSP_printLine("");
-    BSP_printLine("*** QP ASSERTION FAILED ***");
-    BSP_print("module: ");
-    BSP_printLine(module);
-    BSP_print("id    : ");
-    BSP_printU32((uint32_t)id);
-    BSP_printLine("");
-    for (;;) { /* 停在这里，便于调试器查看现场 */
-    }
+    BSP_faultAssert(module,(uint32_t)id);
+    for (;;) { }
 }
 
 /*..........................................................................*/
@@ -136,6 +128,7 @@ static char const *bspResetCauseStr(void) {
 
 void BSP_init(void) {
     BSP_rtcInit();
+    BSP_faultPrintBoot();
     BSP_printLine("");
     /* 启动横幅（ASCII only，见 AGENTS 第 5.2 节）：版本 / 目标 / 内核 / 复位原因 / 通道。
     * NOTE (设计)：AO 列表与 "boot ok" 由 App 层打印（BSP 不认识 App，依赖单向向下）。 */
@@ -148,8 +141,8 @@ void BSP_init(void) {
     BSP_printLine("");
     BSP_printLine("chan   : USART1 115200 8N1  (debug/AT only)");
 
-    /* I2C1 主机：使能中断（I2C 中断的 IRQ 入口在 bsp_i2c.c，见其文件头 NOTE）
-    * 并清理上次复位可能留下的 BUSY。参数存储的读写在它之上跑。 */
+    /* 按功能开关处理I2C：当前SPI存储板默认释放接口/时钟/IRQ及PB6/PB7；
+     * 宏1才保留旧EEPROM/扫描及总线恢复，不让闲置BUSY阻止STOP。 */
     (void)BSP_i2cInit();
 
     /* 共享 SPI1：Flash启动恢复可由DMA完成通知推进，周期检查仍兜底超时。

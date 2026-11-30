@@ -3,12 +3,15 @@ param(
     [string]$Gcc = 'D:\Qt\Tools\mingw1310_64\bin\gcc.exe',
     [ValidateSet('Current', 'MN316', 'ML307C')][string]$Backend = 'Current',
     [switch]$Power,
+    [switch]$Fault,
     [switch]$Devices,
     [switch]$Stop,
+    [switch]$ResetSleep,
     [switch]$SensorIdle,
     [switch]$LegacyStartup
 )
 $ErrorActionPreference = 'Stop'
+if($ResetSleep -and (!$Power -or !$Stop)) { throw 'ResetSleep需要Power和Stop事件链' }
 if (-not (Test-Path -LiteralPath $Gcc)) { throw '请用 -Gcc 指定主机 MinGW gcc.exe' }
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $testRoot = Join-Path $PSScriptRoot 'tests'
@@ -40,6 +43,12 @@ try {
     $testExe = Join-Path $taskWorkDir 'workflow_test.exe'
     $arguments = @('-std=c11','-O2','-Wall','-Wextra','-Werror','-static') +
                  @($include | ForEach-Object { '-I' + $_ }) + $sources + @('-o', $testExe)
+    if($Fault -and !$Power) {
+        if($Backend -ne 'ML307C') { throw 'Fault使用ML307C诊断模型' }
+        $arguments=@($arguments | Where-Object { $_ -notlike '*\workflow_test.c' })
+        $arguments+=@('-DTEST_FAULT_REAL')
+        $arguments+=@('App\tools\tests\fault_json_test.c','App\app\modem_fault.c') | ForEach-Object { Join-Path $projectRoot $_ }
+    }
     # 编译期选择后端，验证共用组件时不改工作区配置文件。
     if ($Backend -eq 'MN316') { $arguments += '-DAPP_CFG_MODEM_BACKEND=1' }
     if ($Backend -eq 'ML307C') { $arguments += '-DAPP_CFG_MODEM_BACKEND=3' }
@@ -49,12 +58,17 @@ try {
         if($Backend -eq 'MN316') { throw 'Power事件链使用当前ML307C后端，旧后端请运行普通workflow回归' }
         $arguments=@($arguments | Where-Object { $_ -notlike '*\workflow_test.c' })
         $arguments += @('-DTEST_MODEM_POWER','-DTEST_HISTORY_MESSAGES')
-        $arguments += @('App\tools\tests\modem_power_test.c','App\app\modem_power.c','App\app\modem_report.c','App\driver\drv_button.c',
+        if($Fault) {
+            $arguments += @('-DTEST_FAULT_RECORDS','-DBSP_FAULT_HOST_TEST')
+            $arguments += @('App\bsp\bsp_fault_record.c','App\bsp\bsp_fault_query.c') | ForEach-Object { Join-Path $projectRoot $_ }
+        }
+        $arguments += @('App\tools\tests\modem_power_test.c','App\app\modem_power.c','App\app\modem_fault.c','App\app\modem_report.c','App\driver\drv_button.c',
             'App\app\app_register.c','App\app\app_register_command.c','App\app\app_register_sync.c',
             'App\app\cloud_command.c','App\app\measurement_config.c','App\service\svc_register.c','App\service\svc_at.c') |
             ForEach-Object { Join-Path $projectRoot $_ }
         if($Stop) {
             $arguments += '-DTEST_STOP_COORDINATOR'
+            if($ResetSleep) { $arguments += '-DTEST_RESET_SLEEP_REAL' }
             $arguments += Join-Path $projectRoot 'App\app\app_power.c'
         }
     }

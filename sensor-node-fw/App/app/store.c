@@ -6,6 +6,7 @@
  *===========================================================================*/
 #include "store_internal.h"
 #include "app_power.h"
+#include "app_health.h"
 #include "drv_storage.h"
 #include "history.h"
 #include "app_prio.h"
@@ -116,6 +117,14 @@ static QState handle(Store * const me, QEvt const * const e) {
 }
 /** @brief 存储芯片确认睡眠后才停节拍，编辑或历史事件立即恢复推进。 */
 static QState active(Store * const me, QEvt const * const e) {
+    static uint32_t health_progress;
+    static bool health_needed;
+    bool health_need=!App_Store_IsIdle() || !DRV_Storage_IsSleeping();
+    if((health_need && !health_needed) || e->sig==SYS_POWER_RESUME_SIG || e->sig==Q_ENTRY_SIG) { health_progress=BSP_uptimeMs(); }
+    health_needed=health_need;
+    if(App_Health_Request(e,2U,health_need,health_progress)) { return Q_HANDLED(); }
+    if(e->sig==STORE_TICK_SIG) { health_progress=BSP_uptimeMs(); }
+    if(e->sig>=Q_USER_SIG && e->sig!=SYS_POWER_PREPARE_SIG && e->sig!=SYS_POWER_RESUME_SIG) { BSP_faultCheckpoint(2U,e->sig,BSP_FAULT_STAGE_EVENT,0U); }
     /* NOTE (QP内部探测)：0号父状态查询和INIT不得提前装载ENTRY拥有的时间事件。 */
     if(e->sig<Q_USER_SIG && e->sig!=Q_ENTRY_SIG) { return handle(me,e); }
 #if APP_CFG_STOP_ENABLE != 0U

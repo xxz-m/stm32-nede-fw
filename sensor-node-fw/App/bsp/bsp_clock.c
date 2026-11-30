@@ -51,10 +51,12 @@ bool BSP_clockRestore(void) {
         RCC->CR &= ~RCC_CR_PLLON;
     }
     SystemCoreClockUpdate();
+#if APP_CFG_I2C_ENABLE != 0U
     if(!ok) {
-        /* I2C的CCR/TRISE依赖APB频率，故障回退也必须按实际时钟重算。 */
+        /* I2C的CCR/TRISE依赖APB频率；禁用配置不能因故障恢复而重新上电。 */
         (void)HAL_I2C_Init(&hi2c1);
     }
+#endif
     /* STOP切断APB接口时钟，按RM0008要求重新同步RTC影子寄存器。 */
     RTC->CRL &= ~RTC_CRL_RSF;
     if(!waitBits(&RTC->CRL,RTC_CRL_RSF,RTC_CRL_RSF)) { ok=false; }

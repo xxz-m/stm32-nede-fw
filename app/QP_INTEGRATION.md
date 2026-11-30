@@ -13,15 +13,17 @@
 1. `main.c` USER CODE 1 在 HAL 开启时基前调用 `BSP_vectorInit()`，按本次构建基地址设置 VTOR。
 2. CubeMX 自己完成时钟、GPIO、DMA、USART 初始化。HAL 时基是 TIM1，生成的 TIM 回调递增 HAL tick。
 3. USER CODE 2 执行 `QF_init() → BSP_init() → App_start() → QF_run()`。BSP 在 QV 初始化重设优先级后，重新设置 UART/DMA=5、TIM1/SysTick=15，将 SysTick 配为100 Hz。
-4. app.c 集中定义 AO 优先级和静态队列。默认 SCL3300 文本验证启动 Node/Heartbeat/Sensor/RS485（4/3/2/1）。ADXL355 V0.4 则由 Sensor 独占 USART2 和 ADXL355。先构造全部启用的 AO，再直接调用 QACTIVE_START、注册 BSP 通知、开放 I/O。无动态内存或事件池。
+4. `app.c` 集中定义 AO 优先级和静态队列。SCL3300 独立版启动 Node、Heartbeat、Sensor（4/3/2），USART2 由 Sensor 独占。先构造全部启用的 AO，再调用 QACTIVE_START、注册 BSP 通知、开放 I/O。无动态内存或事件池。
 5. `SysTick_Handler` USER CODE 调用 `QF_TICK_X`，不递增 HAL tick；HAL TIM1保持1 kHz。`QV_onIdle()` 只使用端口 `QV_CPU_SLEEP()`。
 6. USART2 USER CODE 前置 IDLE，DMA6 USER CODE 前置整圈积压检查；HAL 自己完成标准 HT/TC/错误分派。所有自研 UART HAL 回调在 `App/bsp/bsp.c`，通过注册 sink 投递合并静态事件，10 ms AO 定时器负责丢通知后备与有界恢复。
-7. SPI1使用BSP唯一的DMA事务引擎（模式0、1.125MHz、RX通道2/TX通道3、普通模式、IRQ优先级5）。`.ioc`禁止生成SPI1/DMA2/DMA3 handler及HAL IRQ调用；三个强定义在bsp_spi.c，SPI1只处理错误。DMA ISR只维护完成/错误状态并通知，AO检查两路计数及TXE/BSY后释放PA4/CS；禁止调用HAL_SPI DMA收尾中的等待型路径。
+7. SPI1 使用 BSP 唯一的 DMA 事务引擎（模式 0、2.25 MHz、RX 通道 2/TX 通道 3、普通模式、IRQ 优先级 5）。`.ioc` 禁止生成 SPI1/DMA2/DMA3 handler 及 HAL IRQ 调用，三个强定义在 `bsp_spi.c`。SPI1 IRQ 处理错误。DMA ISR 维护完成或错误状态并通知，AO 检查两路计数及 TXE/BSY 后释放 PA4/CS。
 8. PB0/DRDY=EXTI0上升沿，PB1/INT2和PB10/INT1使用双边沿EXTI以兼容INT_POL；生成handler调用HAL_GPIO_EXTI_IRQHandler，唯一HAL_GPIO_EXTI_Callback在bsp.c，转给BSP注册sink。DMA与EXTI都合并为Sensor事件；10ms定时器只作后备。QF_init后复核SPI/DMA2/3/EXTI0/1/15_10优先级均5。外部同步接口仅配置芯片寄存器，不改变GPIO方向。
 9. ADXL355统一为drv_adxl355.c/.h一组驱动，头文件集中寄存器定义/配置/公开API，实现文件按职责分节并以static封装内部函数；库不引用QP/HAL，单实例归Sensor AO。请求仅入队一个操作，Step有界推进，结果显式TakeResult；完整配置在standby下写入并读回，热更新HPF不清FIFO。详细寄存器表/API契约和故障码维护在README。
 
 10. `App/app/sensor.c` 集中构造唯一 Sensor AO，在文件内通过宏选择 V0.4 命令采集、旧高速自动上报或低速 ASCII 验证。V0.4 主状态机、配置、回包、采集按节组织。上电报告后待命，采集期间由 DRDY/INT/DMA 推进 FIFO，10 ms 时间事件负责后备及 Flash 分步提交。采集期间 AO 在波形帧之间处理复位寄存器，周期性暂缓新的 TX DMA 以预留接收时间。UART TC 结束在途帧后才开放接收，复位回填也以 TC 为完成依据。USART1 为 115200，USART2 的 `.ioc` 为 460800，V0.4 在开启 RX DMA 前应用配置波特率。微秒快照沿用 HAL TIM1，时间戳根据所选 ODR 的名义周期重建，详见 README。
-11. `App/app/sensor_scl3300.c` 提供独立版默认 Sensor AO，经同一 SPI DMA 读取 SCL3300 的 32 位错帧响应，由 10 ms 时间事件保证等待和超时有界。BSP 初始化时屏蔽 PB0/PB1/PB10 的 ADXL355 通知中断，SPI DMA 和 SPI1 IRQ 继续使用优先级 5。USART2 由 RS485 AO 推进文本发送。
+11. SCL3300 版由 `App/app/sensor_scl3300.c` 实现 Sensor AO，独占 USART2 二进制协议收发。TIM2 采样事件启动首帧，SPI DMA 事件推进其余帧，10 ms 时间事件保留后备推进。BSP 初始化时屏蔽 PB0/PB1/PB10 的 ADXL355 通知中断。SPI CRC8 和 RS485 CRC16 使用半字节查表，周期心跳和采集统计使用 `LOG_I_FIELDS` 直接组装数值字段，降低日志格式化占用的调度时间。
+12. Sensor AO 持有 `sensor_scl3300_monitor` 的布防、待触发、上报、排空和再布防状态。有限监听上报与问询共用定长补零。UART TC 通过 Sensor 事件推进排空，10 ms 事件提供后备，数据队列空后才发监听完成状态。停止时保留在途帧，丢弃未发波形，发完状态 `02` 后恢复普通命令接收。
+13. `sensor_scl3300_config` 在 Sensor AO 中管理配置事务。上电先读 `svc_device_store` 的双页记录，再配置 USART2 并按保存的模式初始化传感器。配置期间屏蔽新命令，10 ms 事件分步推进页擦除、半字编程与读回，模式修改在读回芯片 CMD 后开始保存。通信配置回填完成以 UART TC 和发送计数共同确认，正常完成后复位。配置页限独立版使用。
 
 应用与服务层不包含 HAL/CMSIS，BSP 不包含应用 AO 头。全层只共享配置宏和无硬件类型的 BSP 接口。调试输出经 `svc_log` 入 USART1 中断发送环，TC 完成前不复用发送数据。GCC 的 `_sbrk` 明确拒绝分配，AC6 使用零堆 MicroLIB。
 

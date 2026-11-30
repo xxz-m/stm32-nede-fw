@@ -16,6 +16,7 @@
 * 在预处理里按 0 处理，开了功能也照样把整个模块编译掉。 */
 #include "app_config.h"
 #include "app_power.h"
+#include "app_health.h"
 
 /* 关掉 4G 时整个模块在编译期消失：bsp_modem_uart.h 同样只在
 * APP_CFG_MODEM_ENABLE != 0 时声明接口，这里若不留守卫会出现隐式声明。
@@ -38,6 +39,7 @@
 #include "store.h"
 #include "svc_log.h"
 #include "modem_report.h"
+#include "modem_fault.h"
 #include "report_period.h"
 #include "drv_button.h"
 #include "sensor.h"
@@ -66,6 +68,7 @@ typedef struct {
     ModemPower power;
     bool scheduleStarted, roundSample, drainLogged, roundPending;
     uint32_t prepareStarted, prepareLogMs;
+    uint32_t faultAttempted, cooldownUntil, drainDiagMs;
     bool reportWaiting, firstSample;
     bool measurementValid;
     bool samplePending;
@@ -85,6 +88,15 @@ typedef struct {
 static Modem l_modem;
 QActive * const AO_Modem = &l_modem.super;
 static QEvt const *l_queue[12];
+/** @brief 先更新待发快照再检查下线期限，保护10秒补传边界与发送后的持久确认。 */
+static void updatePower(Modem *me) {
+    bool pending=me->component.report_enabled &&
+        (!me->history.ready || me->history.available || me->history.save_pending ||
+         me->history.complete_sequence || me->history.inflight_sequence ||
+         me->samplePending || me->reportWaiting);
+    App_ModemPower_Work(&me->power,pending);
+    App_ModemPower_Tick(&me->power,BSP_uptimeMs());
+}
 /** @brief 投递采样请求，不调用另一个 AO 的状态机。 */
 static void requestMeasurement(Modem *me) {
     uint64_t time;
@@ -104,8 +116,10 @@ static void requestMeasurement(Modem *me) {
 /** @brief 消费组件终态；成功打印实际冻结的 JSON，失败不打印测量数据。 */
 static void consumeComponentResult(Modem *me) {
     bool success;
+    App_ModemFault_Consume(&me->component,me->faultAttempted);
     char const *json = Modem_Component_TakeReportResult(&me->component, &success);
     if (json != (char const *)0) {
+        BSP_faultCheckpoint(4U,MODEM_PROCESS_SIG,BSP_FAULT_STAGE_ACK,me->history.inflight_sequence);
         App_ModemHistory_Published(&me->history,success,BSP_uptimeMs());
         if (success) {
             App_ModemPower_Published(&me->power);
@@ -281,12 +295,12 @@ static void serveDownlinkCommand(Modem *me) {
 /** @brief 仅OFF接受唤醒；手动/蓝牙请求不重置独立的正常周期。 */
 static void wakeRound(Modem *me) {
     /* NOTE (STOP/离线)：过程轮询可能停了数分钟，先补单调时间再建立本轮联网预算。 */
-    App_ModemPower_Tick(&me->power,BSP_uptimeMs());
+    updatePower(me);
     if(!App_ModemPower_Wake(&me->power)) { return; }
     BSP_modemUartInit(&me->port,(bsp_uart_id_t)APP_CFG_MODEM_UART_ID);
     me->port.trace=&componentTrace;
     me->started=false; me->startupTicks=0U; me->attempts=0U;
-    me->roundPending=false; me->drainLogged=false;
+    me->roundPending=false; me->drainLogged=false; me->faultAttempted=0U;
     LOG_I("modem-power: round on budget_ms=%lu attempts=%u",(unsigned long)APP_CFG_MODEM_ROUND_BUDGET_MS,(unsigned)APP_CFG_MODEM_CONNECT_ATTEMPTS);
     logPowerPins("on");
 }
@@ -351,7 +365,19 @@ static void schedule(Modem *me) {
     uint32_t now=BSP_uptimeMs(), period=reportIntervalMin()*60000UL;
     if(!App_Store_ConfigResolved() || !identityUsable()) { return; }
     if(!me->scheduleStarted) {
-        me->scheduleStarted=true; me->scheduleMs=now; requestRound(me);
+        uint32_t deadline;bool enabled;
+        me->scheduleStarted=true;me->scheduleMs=now;
+        if(BSP_resetSleepResume(&deadline,&enabled)) {
+            me->component.report_enabled=enabled;
+            me->scheduleMs=deadline-period;
+            if((int32_t)(now-deadline)>=0) { me->scheduleMs=deadline;if(enabled) { requestRound(me); } }
+            else if(BSP_resetSleepButton()) { requestRound(me); }
+        } else {
+            me->cooldownUntil=BSP_faultCooldownMs(period);
+            if(!me->cooldownUntil) { requestRound(me); }
+        }
+    } else if(me->cooldownUntil) {
+        if((int32_t)(now-me->cooldownUntil)>=0) { me->cooldownUntil=0U;me->scheduleMs=now;requestRound(me); }
     } else if(me->component.report_enabled && now-me->scheduleMs>=period) {
         me->scheduleMs=now; App_Power_Activity(); requestRound(me);
     }
@@ -367,8 +393,10 @@ static bool quiet(Modem const *me) {
 }
 /** @brief 恢复或修改周期后仍从本轮起点计算；16位时间事件可提前分段唤醒。 */
 static void periodWait(Modem *me) {
+    if(me->scheduleStarted) { BSP_resetSleepSchedule(me->cooldownUntil?me->cooldownUntil:me->scheduleMs+reportIntervalMin()*60000UL,me->component.report_enabled); }
     if(me->scheduleStarted && me->component.report_enabled) {
         uint32_t period=reportIntervalMin()*60000UL, elapsed=BSP_uptimeMs()-me->scheduleMs;
+        if(me->cooldownUntil) { App_Power_Wait(&me->periodEvt,(int32_t)(me->cooldownUntil-BSP_uptimeMs())>0?me->cooldownUntil-BSP_uptimeMs():1U); return; }
         App_Power_Wait(&me->periodEvt,elapsed>=period?1U:period-elapsed);
     } else { (void)QTimeEvt_disarm(&me->periodEvt); }
 }
@@ -376,6 +404,7 @@ static void periodWait(Modem *me) {
 
 /** @brief 有界网络收尾；存储继续供电，超时只允许在当前Flash事务结束后切4G。 */
 static void drainRound(Modem *me) {
+    BSP_faultCheckpoint(4U,MODEM_PROCESS_SIG,BSP_FAULT_STAGE_DRAIN,me->history.head.sequence);
     bool expired=me->power.now>=me->power.drain_until;
     bool stored=!me->samplePending && !me->history.save_pending && !me->history.complete_sequence &&
         me->clock.status!=MODEM_CLOCK_PENDING && App_Store_IsIdle();
@@ -385,6 +414,12 @@ static void drainRound(Modem *me) {
         App_ModemClock_ProcessGated(&me->clock,&me->component,BSP_uptimeMs(),false);
     }
     if(expired) { stored=!me->samplePending && App_Store_TransactionIdle(); }
+    if(expired && (!stored || !BSP_modemUartIdle()) && (uint32_t)(BSP_uptimeMs()-me->drainDiagMs)>=APP_CFG_STOP_DIAG_INTERVAL_MS) {
+        me->drainDiagMs=BSP_uptimeMs();
+        LOG_W("modem-power: drain wait sample=%u save=%u ack=%u store_idle=%u transaction_idle=%u uart_idle=%u",
+            (unsigned)me->samplePending,(unsigned)me->history.save_pending,(unsigned)(me->history.complete_sequence!=0U),
+            (unsigned)App_Store_IsIdle(),(unsigned)App_Store_TransactionIdle(),(unsigned)BSP_modemUartIdle());
+    }
     if(stored && (expired || Modem_Component_IsIdle(&me->component)) && BSP_modemTryPowerOff(expired)) {
         if(me->history.save_pending || me->history.complete_sequence) { LOG_W("modem-power: storage pending retained in powered MCU/Store"); }
         Modem_Component_Stop(&me->component); App_ModemPower_Off(&me->power);
@@ -404,6 +439,7 @@ static void connect(Modem *me) {
     me->failureLogged = false;
     me->readyLogged = false;
     logPowerPins("probe");
+    BSP_faultCheckpoint(4U,MODEM_PROCESS_SIG,BSP_FAULT_STAGE_CONNECT,0U);
     Modem_Component_Start(&me->component);
     logTxState("queued");
 }
@@ -426,11 +462,12 @@ static QState handle(Modem * const me, QEvt const * const e) {
                   (unsigned long)BSP_modemUartBaud());
             return Q_HANDLED();
         case MODEM_PROCESS_SIG: {
-            App_ModemPower_Tick(&me->power,BSP_uptimeMs());
+            updatePower(me);
             Modem_Component_SetDraining(&me->component,me->power.state==MODEM_POWER_DRAIN);
             BSP_rtcProcess();
             App_ModemClock_ProcessGated(&me->clock,&me->component,BSP_uptimeMs(),me->power.state!=MODEM_POWER_DRAIN && me->power.state!=MODEM_POWER_OFF);
             App_ModemHistory_ProcessGated(&me->history,&me->component,BSP_uptimeMs(),me->power.state!=MODEM_POWER_DRAIN && me->power.state!=MODEM_POWER_OFF);
+            if(me->power.state==MODEM_POWER_ONLINE && me->power.published && !me->history.complete_sequence && !me->history.inflight_sequence) { App_ModemFault_Try(&me->component,&me->faultAttempted); }
             if(me->reportWaiting) { requestMeasurement(me); }
             (void)Modem_Component_SetReportMask(&me->component, App_MeasurementConfig_ReportMask());
             /* 连接等待与断电重连期间也处理按键，最多保留一次待发请求。 */
@@ -472,6 +509,7 @@ static QState handle(Modem * const me, QEvt const * const e) {
                 if (++me->startupTicks < MODEM_STARTUP_TICKS) { return Q_HANDLED(); }
                 me->started=true; me->attempts=1U; connect(me);
             }
+            BSP_faultCheckpoint(4U,MODEM_PROCESS_SIG,BSP_FAULT_STAGE_WAIT,me->history.inflight_sequence);
             Modem_Component_Process(&me->component);
             consumeComponentResult(me); serveDownlinkCommand(me);
             App_ModemPower_Link(&me->power,Modem_Component_IsReady(&me->component));
@@ -517,7 +555,7 @@ static QState handle(Modem * const me, QEvt const * const e) {
             return Q_HANDLED();
         }
         case MODEM_RX_SIG:
-            App_ModemPower_Tick(&me->power,BSP_uptimeMs());
+            updatePower(me);
             if(me->power.state==MODEM_POWER_OFF) { return Q_HANDLED(); }
             Modem_Component_SetDraining(&me->component,me->power.state==MODEM_POWER_DRAIN);
             if(me->power.state==MODEM_POWER_DRAIN && !Modem_Component_IsReady(&me->component)) { return Q_HANDLED(); }
@@ -534,7 +572,7 @@ static QState handle(Modem * const me, QEvt const * const e) {
             if(!App_ModemClock_Request(&me->clock,&me->component)) { LOG_W("rtc: calibration request busy or unavailable"); }
             return Q_HANDLED();
         case SYS_REPORT_REQUEST_SIG:
-            App_ModemPower_Tick(&me->power,BSP_uptimeMs());
+            updatePower(me);
             requestRound(me);
             return Q_HANDLED();
         case SYS_HISTORY_HEAD_SIG: {
@@ -583,13 +621,21 @@ static QState handle(Modem * const me, QEvt const * const e) {
 
 /** @brief OFF后不再20ms轮询；期限、按键和业务事件重启原有推进链。 */
 static QState active(Modem * const me, QEvt const * const e) {
+    static uint32_t health_progress;
+    static bool health_needed;
+    bool health_need=me->power.state!=MODEM_POWER_OFF || me->roundPending || me->samplePending;
+    if((health_need && !health_needed) || e->sig==SYS_POWER_RESUME_SIG || e->sig==Q_ENTRY_SIG) { health_progress=BSP_uptimeMs(); }
+    health_needed=health_need;
+    if(App_Health_Request(e,4U,health_need,health_progress)) { return Q_HANDLED(); }
+    if(e->sig==MODEM_PROCESS_SIG) { health_progress=BSP_uptimeMs(); }
+    if(e->sig>=Q_USER_SIG && e->sig!=SYS_POWER_PREPARE_SIG && e->sig!=SYS_POWER_RESUME_SIG) { BSP_faultCheckpoint(4U,e->sig,BSP_FAULT_STAGE_EVENT,0U); }
     /* NOTE (QP内部探测)：父状态查询/INIT不发Activity、不启动过程或期限时间事件。 */
     if(e->sig<Q_USER_SIG && e->sig!=Q_ENTRY_SIG) { return handle(me,e); }
 #if APP_CFG_STOP_ENABLE != 0U
     if(e->sig==SYS_POWER_PREPARE_SIG) {
         bool ready=quiet(me), timed=me->scheduleStarted && me->component.report_enabled;
         if(ready) { (void)QTimeEvt_disarm(&me->processEvt); (void)QTimeEvt_disarm(&me->periodEvt); }
-        App_Power_Vote(e,APP_POWER_MODEM,ready,timed,me->scheduleMs+reportIntervalMin()*60000UL);
+        App_Power_Vote(e,APP_POWER_MODEM,ready,timed,me->cooldownUntil?me->cooldownUntil:me->scheduleMs+reportIntervalMin()*60000UL);
         return Q_HANDLED();
     }
     if(e->sig==SYS_POWER_RESUME_SIG || e->sig==MODEM_PERIOD_SIG) {

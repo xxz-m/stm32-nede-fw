@@ -75,6 +75,53 @@ void SVC_Log_Printf(svc_log_lvl_t lvl, char const *fmt, ...)
     BSP_logWrite(buf); /* 正文和行尾一起入队，拥塞时不能留下半条日志。 */
 }
 
+/** @brief 在缓冲边界内追加 ASCII，返回下一处写入位置。 */
+static char *appendText(char *out, char const *end, char const *text)
+{
+    while ((out < end) && (*text != '\0'))
+    {
+        *out++ = *text++;
+    }
+    return out;
+}
+
+/** @brief 将十进制数字从末尾向前生成，再按正常顺序追加。 */
+static char *appendDecimal(char *out, char const *end, uint32_t value)
+{
+    char digits[11];
+    char *digit = &digits[sizeof(digits) - 1U];
+    *digit = '\0';
+    do
+    {
+        uint32_t quotient = value / 10U;
+        *--digit = (char)('0' + (value - quotient * 10U));
+        value = quotient;
+    } while (value != 0U);
+    return appendText(out, end, digit);
+}
+
+/** @brief 使用定长缓冲直接生成与常规 INFO 日志一致的格式。 */
+void SVC_Log_InfoFields(char const *label, SvcLogField const *fields, size_t count)
+{
+    char buf[APP_CFG_LOG_FMT_BUF_SIZE];
+    char const *end = &buf[sizeof(buf) - 3U];
+    char *out = appendText(buf, end, "[I ");
+    out = appendDecimal(out, end, BSP_uptimeMs());
+    out = appendText(out, end, "] ");
+    out = appendText(out, end, label);
+    for (size_t i = 0U; (i < count) && (out < end); ++i)
+    {
+        out = appendText(out, end, " ");
+        out = appendText(out, end, fields[i].name);
+        out = appendText(out, end, "=");
+        out = appendDecimal(out, end, fields[i].value);
+    }
+    *out++ = '\r';
+    *out++ = '\n';
+    *out = '\0';
+    BSP_logWrite(buf);
+}
+
 /** @brief 原样异步输出文本，空指针忽略，不追加行尾且不等待串口。 */
 void SVC_Log_Write(char const *str)
 {

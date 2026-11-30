@@ -13,6 +13,7 @@ sys.path.insert(0, str(TOOLS))
 from elf_image import ElfImage, APP_BASE, META_BASE
 from post_build import process, packer, ROOT
 sys.path.insert(0, str(ROOT.parent/'bootloadr/App/tools'))
+import iap
 import ymodem_host as ym
 
 
@@ -71,7 +72,9 @@ class Images(unittest.TestCase):
             with self.subTest(path=path):
                 package = path.with_suffix('.iap').read_bytes()
                 self.boot.host_reset(1, 1); self.output()
-                self.assertEqual(self.feed(b'IAP RECEIVE\n'), b'C')
+                request = iap.control_frame(0xFF, iap.RECEIVE)
+                reply = iap.control_frame(0xFF, iap.RECEIVE, bytes([0]))
+                self.assertEqual(self.feed(request), reply + b'C')
                 head = b'app.iap\0' + str(len(package)).encode() + b'\0'
                 self.assertEqual(self.feed(ym.packet(0,head.ljust(128,b'\0'))), bytes([ym.ACK,ym.C]))
                 for n, offset in enumerate(range(0,len(package),1024),1):

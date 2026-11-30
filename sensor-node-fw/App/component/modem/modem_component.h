@@ -219,9 +219,10 @@ typedef struct {
     uint8_t state_step;     /* MQTT_STATE 步在计划里的下标（复核时复用） */
     bool report_frozen;
     bool report_result_available;
+    bool report_diagnostic; /* 诊断终态不能被历史发送完成消费者取走。 */
     bool report_success;
     /* 发布与重试使用同一份不可变 JSON；数据更新与下行拆包不能覆盖它。 */
-    char report_payload[MODEM_COMPONENT_PAYLOAD_MAX];
+    char report_payload[MODEM_COMPONENT_DIAGNOSTIC_MAX];
     bool cell_requested;
     bool location_requested;
     char const *location_parse_reason; /* 后端的只读诊断字串，不改变坐标或连接策略。 */
@@ -270,6 +271,8 @@ void Modem_Component_RequestReport(ModemComponent *);
 bool Modem_Component_SetReportMask(ModemComponent *, uint16_t mask);
 /** @brief 立即冻结已持久化快照，不刷新CSQ、不取当前时间；忙时拒绝。 */
 bool Modem_Component_RequestStoredReport(ModemComponent *);
+bool Modem_Component_RequestDiagnostic(ModemComponent *,char const *json);
+bool Modem_Component_TakeDiagnosticResult(ModemComponent *,bool *success);
 
 /** @brief 请求刷新信号；离线由调用者等待在线后再请求。 */
 void Modem_Component_RequestSignal(ModemComponent *);

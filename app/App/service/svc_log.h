@@ -20,6 +20,8 @@
 #ifndef SVC_LOG_H
 #define SVC_LOG_H
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #include "app_config.h"
 
@@ -38,6 +40,15 @@ typedef enum
  * @note 运行期等级判断保留在函数内部，调用点仍然不需要 if。
  */
 void SVC_Log_Printf(svc_log_lvl_t lvl, char const *fmt, ...);
+
+typedef struct
+{
+    char const *name; /**< ASCII 字段名。 */
+    uint32_t value; /**< 十进制无符号字段值。 */
+} SvcLogField;
+
+/** @brief 直接组装并入队一条 INFO 数值日志，适合高频采集期间的周期统计。 */
+void SVC_Log_InfoFields(char const *label, SvcLogField const *fields, size_t count);
 
 /*! 原样异步输出一段文本（不加等级前缀、不加 CRLF）。
  * 用于 AT 响应这类需要精确控制字节流的内容。
@@ -64,8 +75,12 @@ bool SVC_Log_TryWrite(char const *str);
 
 #if (APP_CFG_LOG_LEVEL >= APP_CFG_LOG_LVL_INFO)
 #define LOG_I(...) SVC_Log_Printf(SVC_LOG_INFO, __VA_ARGS__)
+#define LOG_I_FIELDS(label_, ...) \
+    SVC_Log_InfoFields((label_), (SvcLogField const[]){__VA_ARGS__}, \
+                       sizeof((SvcLogField const[]){__VA_ARGS__}) / sizeof(SvcLogField))
 #else
 #define LOG_I(...) ((void)0)
+#define LOG_I_FIELDS(...) ((void)0)
 #endif
 
 #if (APP_CFG_LOG_LEVEL >= APP_CFG_LOG_LVL_DEBUG)
@@ -81,6 +96,7 @@ bool SVC_Log_TryWrite(char const *str);
 #define LOG_E(...) ((void)0)
 #define LOG_W(...) ((void)0)
 #define LOG_I(...) ((void)0)
+#define LOG_I_FIELDS(...) ((void)0)
 #define LOG_D(...) ((void)0)
 #define LOG_WRITE(str_) ((void)0)
 

@@ -2,7 +2,7 @@
 title: 服务层规范
 status: 进行中
 owner: 设备端
-updated: 2026-10-29
+updated: 2026-11-01
 ---
 
 # 服务层（Service）
@@ -67,3 +67,5 @@ updated: 2026-10-29
 2. Service 模块本身不是 AO；若业务需要新增 AO，按 `docs_sensor/05-任务说明.md#新增 AO 的步骤` 走，并更新 `App/app/app_signals.h` 与 `App/app/app_prio.h`
 3. 运行 `App/tools/apply_qp_to_keil.ps1` 把新文件加入 Keil 分组（脚本会自动发现）
 4. 同步 `docs_sensor/02-程序框架.md` 与相关文档的 `updated`
+
+2026-11-01（#177）：通用AT语法解析支持本地fault/faultclear参数形态，执行/权限在App统一分发；BSP负责只读格式化，每页保持原192字节上限。服务不访问App或异常寄存器。验证：fault_test.ps1及register_test.ps1，协议见第06篇。

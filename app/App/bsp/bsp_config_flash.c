@@ -3,7 +3,7 @@
  */
 #include "bsp_internal.h"
 
-#if APP_CFG_DEVICE_PROTOCOL
+#if APP_CFG_DEVICE_PROTOCOL || (APP_CFG_SCL3300_PROTOCOL && !APP_CFG_IAP_ENABLE)
 static uint32_t l_operation;
 
 _Static_assert(APP_CFG_APP_BASE + APP_CFG_APP_SIZE == APP_CFG_DEVICE_CONFIG_BASE, "config_overlaps_app");

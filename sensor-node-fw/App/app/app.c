@@ -18,6 +18,7 @@
 #include "store.h"
 #include "system.h"
 #include "app_power.h"
+#include "app_health.h"
 #include "bsp.h"
 /* 说明：本模块不展开任何 QP 断言宏（只用 QACTIVE_START，它在各 AO 的 _start()
 * 里），因此不需要 Q_DEFINE_THIS_MODULE，见 AGENTS.md 第 5.2 节。
@@ -39,6 +40,7 @@ void App_start(void) {
         HistoryAckEvt history_ack;
         AppPowerRequestEvt power_request;
         AppPowerVoteEvt power_vote;
+        AppHealthReply health_reply;
         NodeMeasurementEvt node;
 #if (APP_CFG_BLE_ENABLE != 0)
         BleMeasurementEvt ble;
@@ -119,6 +121,9 @@ void App_start(void) {
     BSP_print(" | system p7");
     BSP_printLine("");
     BSP_printLine("boot ok");
+#if APP_CFG_BLE_ENABLE != 0U
+    if(BSP_resetSleepButton()) { Ble_RequestAdvertising(); }
+#endif
 
     /* 采样驱动上电即推进，实际采样由通信业务请求触发。
     * NOTE (设计)：调试串口只走 AT 指令，不再有 s/x/d 单字符命令，

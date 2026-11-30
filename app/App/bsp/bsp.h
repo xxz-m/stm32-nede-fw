@@ -31,10 +31,24 @@ void BSP_init(void);
 uint32_t BSP_uptimeMs(void);
 /** @brief 读取HAL毫秒与TIM1的1MHz子计数，返回uint32微秒，自然回绕约71.6分钟。 */
 uint32_t BSP_uptimeUs(void);
+/** @brief 微秒级忙等（上限 1 ms）；只用于片选等短间隔，不用它代替事件推进。 */
+void BSP_delayUs(uint16_t us);
+/** @brief 初始化 TIM2 采样时基（不启动）；TIM2 由 BSP 独占，不在 .ioc 里。 */
+void BSP_sampleTimerInit(void);
+/** @brief 按 hz 启动采样时基，每次到期调用一次 sink；非法频率返回 false。 */
+bool BSP_sampleTimerStart(uint32_t hz);
+/** @brief 停止采样时基并清掉待处理的更新标志。 */
+void BSP_sampleTimerStop(void);
+/** @brief 注册时基到期通知；回调在 ISR 上下文，只允许投事件。 */
+void BSP_sampleTimerSetSink(BspSink sink);
 /** @brief 注册就绪通知，BSP 不认识任何 AO。 */
 void BSP_uartRxSetSink(BspSink sink);
 /** @brief 注册RS485就绪通知，由App在开放接收前完成接线。 */
 void BSP_rs485SetSink(BspSink sink);
+/** @brief 开放接收前重设 USART2 波特率；失败返回 false。 */
+bool BSP_rs485SetBaud(uint32_t baud);
+/** @brief 系统普通复位，用于地址/波特率回填完成之后。 */
+void BSP_systemReset(void);
 /** @brief AO 装配完成后才允许接收与通知。 */
 void BSP_startIO(void);
 /** @brief USART1 非阻塞读出一个字节。 */
@@ -95,6 +109,10 @@ void BSP_deviceReset(void);
 void BSP_rs485BlockCommands(bool blocked);
 /** @brief 暂缓启动新的 TX DMA，保留待发队列及在途帧。由 AO 成对开启和解除。 */
 void BSP_rs485HoldTx(bool held);
+/** @brief SCL3300 采集期间周期性暂停新帧发送，等待停止命令。 */
+void BSP_rs485SetStopWindows(bool enabled);
+/** @brief 在采样事件中及时推进窗口到期，减小恢复发送的延迟。 */
+void BSP_rs485PollStopWindow(void);
 /** @brief 丢弃尚未发起 DMA 的发送段，保留在途段到 UART TC。 */
 void BSP_rs485DiscardQueuedTx(void);
 /** @brief 允许在已排队的最后一段 UART TC 中断中立即恢复命令接收。 */

@@ -9,7 +9,7 @@ enum { PORT_COUNT = 4 };
 typedef struct { uint32_t crl, crh; } PortState;
 static struct {
     PortState gpio[PORT_COUNT];
-    uint32_t ahb, apb1, apb2, spi, i2c;
+    uint32_t ahb, apb1, apb2, spi, i2c, blocked;
     bool active;
 } l_io;
 
@@ -39,12 +39,13 @@ static uint32_t sleepConfig(uint32_t config, uint32_t keep, uint32_t analog) {
 }
 
 /** @brief 软件空闲以外再查硬件，避免门控仍有尾包的外设；不清任何完成标志。 */
-static bool peripheralIdle(void) {
-    if((RCC->APB2ENR&RCC_APB2ENR_SPI1EN) && (SPI1->SR&SPI_SR_BSY)) { return false; }
+static uint32_t peripheralBlocked(void) {
+    uint32_t blocked=0U;
+    if((RCC->APB2ENR&RCC_APB2ENR_SPI1EN) && (SPI1->SR&SPI_SR_BSY)) { blocked |= BSP_POWER_BLOCK_SPI_WIRE; }
     if((RCC->AHBENR&RCC_AHBENR_DMA1EN) &&
-       ((DMA1_Channel2->CCR|DMA1_Channel3->CCR)&DMA_CCR_EN)) { return false; }
-    if((RCC->APB1ENR&RCC_APB1ENR_I2C1EN) && (I2C1->SR2&I2C_SR2_BUSY)) { return false; }
-    return true;
+       ((DMA1_Channel2->CCR|DMA1_Channel3->CCR)&DMA_CCR_EN)) { blocked |= BSP_POWER_BLOCK_DMA; }
+    if((RCC->APB1ENR&RCC_APB1ENR_I2C1EN) && (I2C1->SR2&I2C_SR2_BUSY)) { blocked |= BSP_POWER_BLOCK_I2C_WIRE; }
+    return blocked;
 }
 #endif
 
@@ -55,7 +56,8 @@ bool BSP_powerIoSuspend(void) {
         APP_CFG_STOP_GPIO_KEEP_C,APP_CFG_STOP_GPIO_KEEP_D};
     uint32_t const analog[PORT_COUNT]={APP_CFG_STOP_GPIO_ANALOG_A,APP_CFG_STOP_GPIO_ANALOG_B,0U,0U};
     unsigned i;
-    if(l_io.active || !peripheralIdle()) { return false; }
+    l_io.blocked=l_io.active?BSP_POWER_BLOCK_IO:peripheralBlocked();
+    if(l_io.blocked) { return false; }
     l_io.ahb=RCC->AHBENR; l_io.apb1=RCC->APB1ENR; l_io.apb2=RCC->APB2ENR;
     /* 临时开端口时钟只为保存/恢复模式，不复位GPIO，也不修改任何ODR。 */
     RCC->APB2ENR |= RCC_APB2ENR_IOPAEN|RCC_APB2ENR_IOPBEN|RCC_APB2ENR_IOPCEN|RCC_APB2ENR_IOPDEN;
@@ -76,6 +78,14 @@ bool BSP_powerIoSuspend(void) {
     l_io.active=true;
 #endif
     return true;
+}
+
+uint32_t BSP_powerIoBlocked(void) {
+#if APP_CFG_STOP_IO_ENABLE != 0U
+    return l_io.blocked;
+#else
+    return 0U;
+#endif
 }
 
 void BSP_powerIoResume(void) {

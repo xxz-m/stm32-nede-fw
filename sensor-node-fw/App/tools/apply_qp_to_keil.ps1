@@ -225,6 +225,14 @@ if ($binTouched -gt 0) {
     $report += ('已写入 After Build 命令，涉及 ' + $binTouched + ' 个 target（fromelf 生成 .bin）')
 }
 
+# 故障保留区必须由脚本恢复，避免CubeMX重生后退回全RAM清零布局。
+$text = $text -replace '<umfTarg>1</umfTarg>', '<umfTarg>0</umfTarg>'
+$text = $text -replace '<useFile>0</useFile>', '<useFile>1</useFile>'
+$text = [regex]::Replace($text,'<ScatterFile>[^<]*</ScatterFile>','<ScatterFile>../App/bsp/fault_memory.sct</ScatterFile>')
+$text = [regex]::Replace($text,'(?s)<BeforeMake>.*?</BeforeMake>', '<BeforeMake><RunUserProg1>1</RunUserProg1><RunUserProg2>0</RunUserProg2><UserProg1Name>powershell -NoProfile -ExecutionPolicy Bypass -File "../App/tools/fault_build.ps1"</UserProg1Name><UserProg2Name></UserProg2Name><nStopB1X>0</nStopB1X></BeforeMake>')
+$text = [regex]::Replace($text,'(?s)(<AfterMake>.*?<RunUserProg2>)0','${1}1')
+$text = [regex]::Replace($text,'(?s)(<AfterMake>.*?<UserProg2Name>).*?(</UserProg2Name>)','$1powershell -NoProfile -ExecutionPolicy Bypass -File "../App/tools/fault_build.ps1" -Archive$2')
+
 # ---------------------------------------------------------------------- 写回
 # NOTE (工程换行)：源工程可能被编辑器改为 LF；统一 CRLF，避免与新插入段混用。
 $crlfText = $text -replace "\r?\n", "`r`n"
@@ -234,6 +242,8 @@ if (-not [string]::Equals($crlfText, $text, [StringComparison]::Ordinal)) {
     $report += '已统一工程文件换行为 CRLF'
 }
 # 分组重新计算不代表文件真的改变；按字节对应的字符串内容决定是否写回。
+$validateXml = New-Object System.Xml.XmlDocument
+$validateXml.LoadXml($text) # 写入之前验证，失败不能破坏现有工程。
 $changed = -not [string]::Equals($originalText, $text, [StringComparison]::Ordinal)
 if ($changed) {
     [System.IO.File]::WriteAllText($Project, $text, (New-Object System.Text.UTF8Encoding($false)))

@@ -1,0 +1,15 @@
+; BSP链接布局：顶部1KiB不参与启动清零；主栈和普通数据只能在下方47KiB。
+LR_IROM1 0x08000000 0x00040000 {
+ ER_IROM1 0x08000000 0x00040000 {
+  *.o (RESET, +First)
+  *(InRoot$$Sections)
+  .ANY (+RO)
+  .ANY (+XO)
+ }
+ FAULT_RAM 0x2000BC00 UNINIT 0x00000400 {
+  * (.bss.fault_retained)
+ }
+ RW_IRAM1 0x20000000 0x0000BC00 {
+  .ANY (+RW +ZI)
+ }
+}

@@ -10,6 +10,40 @@ typedef enum { BSP_OK, BSP_ERR_PARAM, BSP_ERR_BUSY, BSP_ERR_TIMEOUT, BSP_ERR_IO 
 #include "bsp_gpio.h"
 #include "bsp_rtc.h"
 #include "bsp_power.h"
+#include "bsp_fault.h"
+#include "bsp_reset_sleep.h"
+#ifndef TEST_RESET_SLEEP_REAL
+#define BSP_resetSleepPrepare(d) ((void)(d),false)
+#define BSP_resetSleepSchedule(d,e) ((void)(d),(void)(e))
+#define BSP_resetSleepResume(d,e) ((void)(d),(void)(e),false)
+#define BSP_resetSleepButton() false
+#endif
+
+#include "app_health.h"
+#ifndef TEST_FAULT_REAL
+/* 旧业务回归隔离新增硬件；看门狗/现场本身由fault_test独立执行真实实现。 */
+#define App_Health_Request(e,o,n,l) ((void)(o),(void)(n),(void)(l),false)
+#define App_Health_CanSleep Test_healthCanSleep
+static inline bool Test_healthCanSleep(void) { return true; }
+#define BSP_faultCheckpoint(o,s,p,r) ((void)(o),(void)(s),(void)(p),(void)(r))
+#define BSP_faultHealthy() ((void)0)
+#define BSP_watchdogRunning() false
+#define BSP_watchdogHealthy() true
+#define BSP_watchdogFeed() ((void)0)
+#ifdef TEST_MODEM_POWER
+#define BSP_faultCooldownMs Test_faultCooldownMs
+uint32_t Test_faultCooldownMs(uint32_t period);
+#else
+#define BSP_faultCooldownMs(p) ((void)(p),0U)
+#endif
+#ifndef TEST_FAULT_RECORDS
+#define BSP_faultClear() ((void)0)
+#define BSP_faultQuery(p,o,c) (false)
+#define BSP_faultRead(o,p) (false)
+#define BSP_faultReported(s) ((void)(s))
+#endif
+#endif
+
 #ifdef TEST_MODEM_POWER
 #include "bsp_modem_uart.h"
 #endif

@@ -39,6 +39,10 @@ void BSP_init(void)
     BSP_debugInit();
     BSP_rs485Init();
     BSP_spiInit();
+#if APP_CFG_SCL3300_ACTIVE
+    /* TIM2 不在 .ioc 里，由 BSP 独占初始化；CubeMX 再生成不会覆盖它。 */
+    BSP_sampleTimerInit();
+#endif
 }
 
 /** @brief AO及通知函数装配完成后启动两路UART接收。 */
@@ -69,6 +73,15 @@ uint32_t BSP_uptimeUs(void)
     }
     BSP_unlock(mask);
     return milliseconds * 1000U + counter;
+}
+
+/** @brief 微秒级忙等；按 TIM1 的 1 MHz 子计数轮询，最长 1 ms。 */
+void BSP_delayUs(uint16_t us)
+{
+    uint32_t start = BSP_uptimeUs();
+    while ((uint32_t)(BSP_uptimeUs() - start) < (uint32_t)us)
+    {
+    }
 }
 
 /** @brief QP启动钩子；所需IO已由装配阶段开启，此处无需额外动作。 */
@@ -151,6 +164,13 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *uart)
     {
         BSP_rs485ErrorIRQ();
     }
+}
+
+/** @brief 系统普通复位；调用前必须确保最后一条回填已经发完。 */
+void BSP_systemReset(void)
+{
+    __DSB();
+    NVIC_SystemReset();
 }
 
 /** @brief 显式IAP构建中写一次性备份寄存器标志并复位；独立App不启用。 */

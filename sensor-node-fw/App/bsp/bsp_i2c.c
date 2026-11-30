@@ -22,6 +22,8 @@
 #include "i2c.h"        /* hi2c1 与 MX_I2C1_Init()（CubeMX 生成） */
 #include "bsp.h"
 
+#if APP_CFG_I2C_ENABLE != 0U
+
 /*--------------------------------------------------------------------------*/
 /* 内部状态                                                                  */
 /*--------------------------------------------------------------------------*/
@@ -320,3 +322,4 @@ uint32_t BSP_i2cRecoverCount(void) {
 uint32_t BSP_i2cXferCount(void) {
     return l_xfers;
 }
+#endif

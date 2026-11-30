@@ -1,70 +1,99 @@
 ﻿/** @file svc_device_protocol.h
- * @brief Service 层 V0.4 RS485 配置与采集帧，独立 App / F103C8 / QV。
+ * @brief 倾角仪 RS485 协议（03 10 / 03 11 / 03 12 / 03 13 / 03 14）编解码与准入。
+ * @details Service 层，不访问硬件；CRC 与帧长规则见手册 5、6、7、8 节。
  */
 #ifndef SVC_DEVICE_PROTOCOL_H
 #define SVC_DEVICE_PROTOCOL_H
 
-#include "app_config.h"
 #include <stdbool.h>
 #include <stdint.h>
 
-#define SVC_DEVICE_CONFIG_BYTES 7U
-#define SVC_DEVICE_ERROR_BYTES 8U
-#define SVC_DEVICE_START_BYTES 12U
-#define SVC_DEVICE_ARM_BYTES 14U
-#define SVC_DEVICE_MONITOR_STATUS_BYTES 6U
-#define SVC_DEVICE_REG_BAUD 0x1001U
-#define SVC_DEVICE_REG_RANGE 0x1002U
-#define SVC_DEVICE_REG_HPF 0x1003U
-#define SVC_DEVICE_REG_RESET 0x1004U /* 写 1 请求普通 MCU 复位，不属于持久参数。 */
+#include "app_config.h"
+
+#define SVC_DEVICE_ADDR_BROADCAST 0xFFU
+#define SVC_DEVICE_CMD_CONFIG 0x02U /**< 配置帧偏移 1。 */
+#define SVC_DEVICE_CMD_WRITE 0x01U /**< 写寄存器帧偏移 1。 */
+#define SVC_DEVICE_CMD_READ 0x03U /**< 采集/停止帧偏移 1。 */
+#define SVC_DEVICE_SUB_START 0x10U /**< 03 10 采集请求。 */
+#define SVC_DEVICE_SUB_DATA 0x11U /**< 03 11 数据帧。 */
+#define SVC_DEVICE_SUB_ERROR 0x12U /**< 03 12 错误帧。 */
+#define SVC_DEVICE_SUB_STATUS 0x13U /**< 03 13 状态帧。 */
+#define SVC_DEVICE_SUB_STOP 0x14U /**< 03 14 停止请求。 */
 
 typedef struct
 {
-    uint8_t address; /**< 设备地址 01..FF，00 留给发现。 */
-    uint8_t baudCode; /**< 手册波特率档位 0..3。 */
-    uint8_t range; /**< 协议量程 2、4、8，单位 g。 */
-    uint8_t hpf; /**< 高通档位 0..6。 */
+    uint8_t address; /**< 01..FF。 */
+    uint8_t baudCode; /**< 00..03。 */
+    uint8_t modeCode; /**< 00/02/04/08。 */
+    uint8_t lpCode; /**< 00..06。 */
 } SvcDeviceConfig;
 
-typedef enum
+typedef struct
 {
-    SVC_DEVICE_INVALID, /**< 帧不可执行，保持待命。 */
-    SVC_DEVICE_DISCOVER, /**< 单机发现，回复当前地址。 */
-    SVC_DEVICE_INFO, /**< 目标地址匹配，回复当前配置。 */
-    SVC_DEVICE_SET_ADDRESS, /**< 单机固定报文修改地址。 */
-    SVC_DEVICE_WRITE, /**< 匹配地址的寄存器写入。 */
-    SVC_DEVICE_RESET, /**< 地址和 CRC 正确且向复位寄存器写 1。 */
-    SVC_DEVICE_START, /**< 匹配地址的采集请求。 */
-    SVC_DEVICE_ARM, /**< 匹配地址的监听布防请求。 */
-} SvcDeviceCommand;
+    uint8_t mode; /**< 00 问询 / 01 持续 / 02 监听。 */
+    uint16_t hz; /**< 请求采样率 1..2000。 */
+    uint32_t total; /**< 总组数；持续填 0。 */
+    uint8_t groups; /**< 每帧组数 1..13。 */
+    uint8_t mask; /**< 数据掩码。 */
+    uint8_t trigger; /**< 01 倾角 / 02 加速度。 */
+    uint8_t axes; /**< 触发轴掩码。 */
+    uint16_t threshold; /**< 触发阈值。 */
+    uint8_t hits; /**< 连续达标组数。 */
+} SvcDeviceRequest;
 
 typedef struct
 {
-    uint32_t total; /**< 有效总组数，0 持续。 */
-    uint16_t hz; /**< 请求频率或手册名义整数档位，单位 Hz。 */
-    uint16_t reg; /**< 配置写入的协议寄存器地址。 */
-    uint16_t value; /**< 配置写入的值。 */
-    uint8_t groups; /**< 每帧 XYZ 组数。 */
-    uint8_t axes; /**< 监听轴掩码，位 0～2 对应 XYZ。 */
-    uint8_t hits; /**< 连续达标组数，0 等同 1。 */
-    uint16_t thresholdMg; /**< 相对静止基准的阈值，单位 mg。 */
-    uint16_t durationSeconds; /**< 触发后的采样秒数，0 为持续采样。 */
-} SvcDeviceRequest;
+    int16_t angle[3]; /**< 0.01°。 */
+    int16_t acc[3]; /**< 0.1 mg。 */
+    int16_t temp; /**< 0.01 °C。 */
+    uint32_t us; /**< 采样时刻。 */
+} SvcDeviceSample;
 
-/** @brief 配置字段是否可安全应用，供协议与 Flash 记录共用。 */
-bool SVC_Device_ConfigValid(const SvcDeviceConfig *config);
-/** @brief 返回合法波特率档位的 bps，非法档返回 0。 */
-uint32_t SVC_Device_Baud(uint8_t baudCode);
-/** @brief 校验完整接收段的长度、地址和 CRC，再解码命令。 */
+/** @brief 报文解析结果，供 Sensor AO 分发命令。线上命令字由协议宏定义。 */
+typedef enum
+{
+    SVC_CMD_INVALID = 0, /**< 帧校验失败、目标地址不匹配或命令格式无法识别。 */
+    SVC_CMD_DISCOVER, /**< 发现设备，回复本机当前地址。 */
+    SVC_CMD_INFO, /**< 查询设备信息，回复地址、波特率、模式和低通档位。 */
+    SVC_CMD_SET_ADDRESS, /**< 修改设备地址，解析结果填入 newAddress。 */
+    SVC_CMD_WRITE, /**< 写配置寄存器，解析结果填入 reg 和 value。 */
+    SVC_CMD_START, /**< 03 10 开始采集，解析结果填入 request。 */
+    SVC_CMD_STOP, /**< 03 14 停止当前采集。 */
+    SVC_CMD_BAD_START /**< 本机 03 10 请求的 CRC 正确，但采集帧长度不合法。 */
+} SvcDeviceCommand;
+
+/** @brief CRC16/MODBUS，初值 0xFFFF，低字节先发。 */
+uint16_t SVC_Device_Crc16(const uint8_t *data, uint16_t size);
+/** @brief 掩码对应的单组字节数；非法掩码返回 0。 */
+uint8_t SVC_Device_MaskBytes(uint8_t mask);
+/** @brief 数据帧总长度 7+N*S；参数非法返回 0。 */
+uint16_t SVC_Device_FrameBytes(uint8_t mask, uint8_t count);
+/** @brief 解析一帧；输出寄存器/值/新地址等附加字段。 */
 SvcDeviceCommand SVC_Device_Parse(const uint8_t *data, uint16_t size, uint8_t address,
-                                  SvcDeviceRequest *request);
-/** @brief 按 V0.4 打包发现回复或 43 设备信息，out 至少 7 字节。 */
-void SVC_Device_Report(uint8_t *out, const SvcDeviceConfig *config, bool discovery);
-/** @brief 按 V0.4 打包 03 02 错误，out 至少 8 字节。 */
-void SVC_Device_Error(uint8_t *out, uint8_t address, uint8_t error, uint16_t limit);
-/** @brief 打包 03 05 监听状态，status 为 0 布防成功或 1 定时采样发送完成。 */
-void SVC_Device_MonitorStatus(uint8_t *out, uint8_t address, uint8_t status);
-/** @brief 校验采集请求，成功输出芯片 ODR 编码；否则返回手册错误码和带宽上限。 */
-uint8_t SVC_Device_CheckStart(const SvcDeviceRequest *request, uint8_t baudCode,
-                              uint8_t *odr, uint16_t *limit);
-#endif
+                                  SvcDeviceRequest *request, uint16_t *reg, uint16_t *value,
+                                  uint8_t *newAddress);
+/** @brief 打包 43 信息帧（7 字节）。 */
+uint16_t SVC_Device_BuildInfo(uint8_t *out, const SvcDeviceConfig *config);
+/** @brief 打包发现回复（7 字节）。 */
+uint16_t SVC_Device_BuildDiscovery(uint8_t *out, uint8_t address);
+/** @brief 打包 03 12 错误帧（8 字节）。 */
+uint16_t SVC_Device_BuildError(uint8_t *out, uint8_t address, uint8_t code, uint16_t limit);
+/** @brief 打包 03 13 状态帧（6 字节）。 */
+uint16_t SVC_Device_BuildStatus(uint8_t *out, uint8_t address, uint8_t status);
+/** @brief 打包 03 11 数据帧；返回实际长度，参数非法返回 0。 */
+uint16_t SVC_Device_BuildData(uint8_t *out, const SvcDeviceConfig *config,
+                              const SvcDeviceRequest *request, const SvcDeviceSample *samples,
+                              uint8_t count);
+/** @brief 采集请求准入；返回 0 或错误码 01/02/03/04，01 时写上限。 */
+uint8_t SVC_Device_Check(const SvcDeviceRequest *request, uint8_t baudCode, uint8_t lpCode,
+                         uint16_t *limit);
+/** @brief 波特率档位 → bps；非法返回 0。 */
+uint32_t SVC_Device_Baud(uint8_t code);
+/** @brief 低通档位对该模式是否合法。 */
+bool SVC_Device_LpValid(uint8_t lpCode, uint8_t modeCode);
+/** @brief 模式对应的芯片硬件截止频率（Hz）。 */
+uint8_t SVC_Device_HwCutoff(uint8_t modeCode);
+/** @brief 低通档位对应的标称截止频率（Hz）；00 返回 0 表示旁路。 */
+uint8_t SVC_Device_LpCutoff(uint8_t lpCode);
+
+#endif /* SVC_DEVICE_PROTOCOL_H */

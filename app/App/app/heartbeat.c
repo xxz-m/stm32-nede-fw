@@ -58,11 +58,9 @@ static QState Heartbeat_running(Heartbeat *const me, QEvt const *const e)
         }
 #if APP_CFG_HEARTBEAT_ENABLE
         /* 关闭心跳文本时仍检查通信故障；总日志开关继续由LOG宏控制。 */
-        LOG_I("heartbeat: seq=%lu ms=%lu rx=%lu tx=%lu err=%lu drop=%lu logdrop=%lu",
-              (unsigned long)me->sequence, (unsigned long)BSP_uptimeMs(),
-              (unsigned long)stats.rxFrames, (unsigned long)stats.txFrames,
-              (unsigned long)stats.errors, (unsigned long)(stats.rxDrops + stats.txDrops),
-              (unsigned long)BSP_logDropped());
+        LOG_I_FIELDS("heartbeat:", {"seq", me->sequence}, {"ms", BSP_uptimeMs()},
+                     {"rx", stats.rxFrames}, {"tx", stats.txFrames}, {"err", stats.errors},
+                     {"drop", stats.rxDrops + stats.txDrops}, {"logdrop", BSP_logDropped()});
 #endif
         return Q_HANDLED();
     }

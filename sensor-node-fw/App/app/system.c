@@ -24,6 +24,7 @@
 *===========================================================================*/
 #include "system.h"
 #include "system_power.h"
+#include "app_health.h"
 #include "app_config.h"
 #include "app_signals.h"
 #include "app_prio.h"
@@ -112,6 +113,8 @@ static QState initial(System * const me, void const * const par) {
 }
 
 static QState active(System * const me, QEvt const * const e) {
+    if(e->sig==SYSTEM_TICK_SIG) { BSP_faultCheckpoint(5U,e->sig,BSP_FAULT_STAGE_EVENT,0U); }
+    if(App_Health_System(e)) { return Q_HANDLED(); }
     if(App_SystemPower_Handle(&me->power,e,&me->tick,me->requested)) { return Q_HANDLED(); }
     switch (e->sig) {
         case Q_ENTRY_SIG:

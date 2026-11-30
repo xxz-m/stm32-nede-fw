@@ -44,6 +44,7 @@ void BSP_powerCancel(void) { permitted=false; }
 void BSP_powerPrepare(uint32_t e,uint32_t d) { (void)e;(void)d; permitted=true; }
 void BSP_powerSetSink(BspPowerWakeSink s) { (void)s; }
 uint32_t BSP_powerTakeWake(void) { uint32_t r=wake; wake=0U;return r; }
+void BSP_powerDiagnostic(BspPowerDiagnostic *out) { *out=(BspPowerDiagnostic){0}; }
 static void boot(void) {
     unsigned i; memset(queues,0,sizeof(queues)); memset(resumes,0,sizeof(resumes));
     for(i=0;i<6U;++i) { queues[i].capacity=caps[i]; queues[i].priority=priorities[i]; }

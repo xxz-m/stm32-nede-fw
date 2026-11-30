@@ -186,6 +186,8 @@ static bool parseLine(char const *line, SvcAtCmd *out) {
         return false;
     }
 
+    /* 故障命令登记：FAULT?/FAULT=0..3/FAULTCLEAR="CONFIRM"复用通用语法；
+     * 只在App统一分发器执行本地权限，不在Service访问现场或复位。 */
     /* `AT+<参数名>=<值>` 或 `AT+<参数名>=?`（测试形式） */
     eq = strchr(line, '=');
     if (eq != (char const *)0) {

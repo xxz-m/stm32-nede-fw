@@ -3,6 +3,7 @@
  * 初始化和器件恢复仍由 20ms 时间事件推进，禁止等待总线或模组应答。 */
 #include "sensor.h"
 #include "app_power.h"
+#include "app_health.h"
 #include "app_config.h"
 #include "app_signals.h"
 #include "app_prio.h"
@@ -98,12 +99,18 @@ static QState samplingHandle(Sensor * const me, QEvt const * const e) {
     }
 }
 /** @brief 不把“没有采样请求”误认为器件已睡；SPI收尾必须继续推进。 */
-#if APP_CFG_STOP_ENABLE != 0U
 static bool quiet(Sensor const *me) {
     return !me->cycle.active && !me->cycle.pending && !me->cycle.done && DRV_Sensor_IsSleeping();
 }
-#endif
 static QState powerHandle(Sensor *me,QEvt const *e,bool sampling) {
+    static uint32_t health_progress;
+    static bool health_needed;
+    bool health_need=!quiet(me);
+    if((health_need && !health_needed) || e->sig==SYS_POWER_RESUME_SIG || e->sig==Q_ENTRY_SIG) { health_progress=BSP_uptimeMs(); }
+    health_needed=health_need;
+    if(App_Health_Request(e,1U,health_need,health_progress)) { return Q_HANDLED(); }
+    if(e->sig==SENSOR_PROCESS_SIG) { health_progress=BSP_uptimeMs(); }
+    if(e->sig>=Q_USER_SIG && e->sig!=SYS_POWER_PREPARE_SIG && e->sig!=SYS_POWER_RESUME_SIG) { BSP_faultCheckpoint(1U,e->sig,BSP_FAULT_STAGE_EVENT,0U); }
     /* NOTE (QP内部探测)：查询/INIT无副作用；EXIT只执行原状态的撤销与取消。 */
     if(e->sig<Q_USER_SIG && e->sig!=Q_ENTRY_SIG) {
         return sampling?samplingHandle(me,e):idleHandle(me,e);

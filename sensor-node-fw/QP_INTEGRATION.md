@@ -1,5 +1,11 @@
 # QP/C 6.9.1（QV 内核）接入说明
 
+2026-10-31（#176，用户调整）：历史首条立即FIFO，后续从上一条发布终态起每10秒一条；有历史、采样/保存或发送完成待持久确认时保持在线。清空并确认后按最后一次发布成功后的10秒通信窗口及0D期限收尾；补传120秒无发布进展则保留记录、有界下线。取代旧的“60秒补传、首条10秒后可关电”口径，见 [[14-低功耗方案#7.9 历史10秒补传、清空后下线（2026-10-31）]]。
+
+2026-10-31（#175）：用户确认当前板不使用I2C，默认APP_CFG_I2C_ENABLE=0；BSP新增互斥的bsp_i2c_disabled.c释放CubeMX启动I2C，关闭IRQ/时钟、PB6/PB7模拟。原bsp_i2c.c及IOC保留，宏1可恢复；Core/Drivers/Qpc不改，时钟故障回退不重新启用已禁用I2C。恢复脚本自动加入BSP组，116引用/缺失0；当前L1 0 error/0 warning，Flash132832 B/RAM33176 B、BIN132840 B。验证见第14篇§3.7。
+
+2026-10-31（#174）：在#173基线上增加System/BSP只读拒睡诊断，未新增生产源或IRQ，工程仍115引用/缺失0。启动增加`diag_ms=10000`，已有清醒期System检查每10秒输出`power: wait`；STOP不新建定时器，宏`APP_CFG_STOP_DIAG_ENABLE=0`关闭。当前Keil全量0 error/0 warning，Flash138948 B/RAM33200 B、BIN138952 B；用户反馈约15mA的根因尚待新日志，判读见第14篇§3.6。再生成流程不变。
+
 2026-10-31（#173）：新增BSP内部`bsp_power_io.c/h`，只在原STOP准入通过后保存GPIO与外设门控、切换睡眠配置，醒后在有界主时钟恢复前还原；未知已配置输出/上下拉输入、SWD/RTC/按键/电源/片选保持。静态时钟/引脚配置仍由`.ioc`定义，本轮只增加运行期STOP配置，不手改Core/Drivers/Qpc或IOC。新增源码已通过`apply_qp_to_keil.ps1`自动加入BSP组，115引用/缺失0；Keil全量0 error/0 warning，Flash138204 B/RAM33184 B、BIN138208 B。`APP_CFG_STOP_IO_ENABLE=0`用于同板对照回退；再生成后仍运行恢复脚本及第14篇§3.5回归。
 
 2026-10-29（#172，用户确认）：APP_CFG_STOP_DEBUG_WINDOW_ENABLE默认0，无任务且原准入满足即STOP；置1恢复开机/PB15唤醒120秒调试窗口，时长宏保留。仅App配置和System逻辑，无IRQ/IOC/集成结构改变。默认0全量L1 0 error/0 warning，Flash136456 B/RAM33128 B、BIN136464 B，L3 114引用/缺失0；主机stop_test.ps1及-DebugWindow均通过4协调/6硬件/1 Node/6队列组。新默认BIN尚未烧录，验收见第14篇§7.8。
@@ -204,6 +210,16 @@ CubeMX 再生成时可能生成 ADC 初始化文件；保留生成流程，运�
 
 2026-10-17阶段A（#156）：新增`App/app/modem_power.c/h`与`App/component/modem/modem_lifecycle.c`，继续由既有AO_Modem装配，不新增AO/IRQ或修改QP时基。`App/bsp/bsp_modem_uart.c`管理运行期PB9和UART引脚关闭/恢复；不在Core生成文件新增状态机。再生成后运行下述恢复脚本自动收录源码，确认105引用、缺失0及工程XML/CRLF，再做Keil L1和`workflow_test.ps1 -Backend ML307C -Power`。SCL/Flash/BLE省电与STOP仍未接入，WFI钩子保持不变。
 
-`.ioc` 登记PC14/PC15、LSEState=RCC_LSE_ON、RTCClockSelection=RCC_RTCCLKSOURCE_LSE及RTCFreq_Value=32768。RTC计数器由 `App/bsp/bsp_rtc.c` 独占，BSP_init启动非阻塞LSE/RSF/RTOFF同步；不添加会在每次启动重置日期的CubeMX RTC默认SetTime/SetDate。再生成时保持RTC时间设置归BSP管理，核对SystemClock_Config未重置后备域；SysTick/TIM1与IRQ配置不变。芯片计数器/分频读取与写入顺序参考 [ST RM0008 §18](https://www.st.com/resource/en/reference_manual/rm0008-stm32f101xx-stm32f102xx-stm32f103xx-advanced-arm-based-32-bit-mcus-stmicroelectronics.pdf)。
+2026-11-06（#181）：`.ioc` 登记 `LSIState=RCC_LSI_ON`、`RTCClockSelection=RCC_RTCCLKSOURCE_LSI` 和 `RTCFreq_Value=40000`，PC14/PC15取消LSE复用。RTC由 `App/bsp/bsp_rtc.c` 管理，在正常启动和计划复位休眠分支均非阻塞启动LSI并同步RSF/RTOFF。仅发现旧RTC源时复位后备域。再生成后核对RTC源、分频和后备域仍由BSP管理，CubeMX生成流程不初始化RTC日期或重置后备域。芯片计数器/分频读取与写入顺序参考 [ST RM0008 §18](https://www.st.com/resource/en/reference_manual/rm0008-stm32f101xx-stm32f102xx-stm32f103xx-advanced-arm-based-32-bit-mcus-stmicroelectronics.pdf)。
 
-`App/app/history.*` 由现有AO_Store处理事件并串行化参数/历史IO，无新增AO；`svc_history*` 全部位于App/service。`modem_clock.*` 负责首次上线或平台0C写1后查询ML307C UTC并校准RTC，04～07保留兼容接口。新增源文件后运行 `powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/apply_qp_to_keil.ps1` 自动收集引用并补BOM，再做Keil全量编译。`history_test.ps1` 检查切电恢复和RTC模型，`workflow_test.ps1 -Backend ML307C` 检查取时流程；上板还需验证晶振起振、0C触发、软复位保持及无VBAT后备时冷启动自动重校，详见 [[docs_sensor/13-寄存器表与读写命令]] §5。
+`App/app/history.*` 由现有AO_Store处理事件并串行化参数/历史IO，无新增AO；`svc_history*` 全部位于App/service。`modem_clock.*` 负责首次上线或平台0C写1后查询ML307C UTC并校准RTC，04～07保留兼容接口。新增源文件后运行 `powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/apply_qp_to_keil.ps1` 自动收集引用并补BOM，再做Keil全量编译。`history_test.ps1` 检查切电恢复和RTC模型，`workflow_test.ps1 -Backend ML307C` 检查取时流程；上板还需验证LSI就绪、0C触发、软复位保持、RTC闹钟唤醒和冷启动自动重校，详见 [[docs_sensor/13-寄存器表与读写命令]] §5。
+
+## 故障保留区与构建标识（2026-11-01，#177）
+
+apply_qp_to_keil.ps1现恢复自研App/bsp/fault_memory.sct：普通RAM上限0x2000BC00，顶部1KiB `.bss.fault_retained`为UNINIT，含独立异常栈，不清零也不复制初始化数据。smoke_build.ps1使用相同47KiB+1KiB NOLOAD布局；Core用户区在main早期启动IWDG、异常入口只B跳转到BSP，正式AC6反汇编必须证明跳转前未改变SP/LR。ST启动汇编保持原样。
+
+构建前fault_build.ps1对自研/Core/Qpc源码与IOC/启动文件生成内容标识，头文件放忽略的Objects；构建后归档同ID的AXF/MAP/BIN到Objects/fault-archives。再生成后运行原恢复脚本并检查XML/CRLF/缺失0，禁止退回默认全48KiB清零布局。检查归档ID与AT+FAULT=3一致，然后用同版AXF解码地址。
+
+## 计划复位后的最早休眠分支（2026-11-01，#178）
+
+Core main第一个USER区必须按`BSP_resetSleepBoot()`→`BSP_faultEarlyInit()`顺序，均在HAL/时钟/GPIO/外设初始化之前。有效计划票只运行BSP最小RTC/按键STOP，到实际唤醒才继续正常启动；不改ST启动汇编。恢复脚本自动发现3个新增BSP C文件，当前125引用/缺失0；保留原自研scatter/故障RAM与构建ID归档。CubeMX再生成后核对该顺序，运行`reset_sleep_test.ps1`、`workflow_test.ps1 -Backend ML307C -Power -Stop -ResetSleep`及Keil全量，再用正式AXF反汇编检查main实际调用顺序。默认`APP_CFG_RESET_SLEEP_ENABLE=1`，0回退#177维护段，BKP DR3..42不与RTC DR1/2共享；具体资源、L5与风险见第14篇#178。

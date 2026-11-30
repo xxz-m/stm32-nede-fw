@@ -13,6 +13,7 @@
 *   自家形式（主题字符串或"通道[序号]"路由串）。
 *===========================================================================*/
 #include "modem_component.h"
+_Static_assert(MODEM_COMPONENT_DIAGNOSTIC_MAX>=MODEM_COMPONENT_PAYLOAD_MAX,"frozen report buffer too small");
 #include "modem_command.h"
 #include "modem_backend.h"
 #include <stdio.h>
@@ -1905,9 +1906,22 @@ bool Modem_Component_SetReportMask(ModemComponent *me, uint16_t mask) {
     return true;
 }
 
+bool Modem_Component_RequestDiagnostic(ModemComponent *me,char const *json) {
+    size_t n;
+    if(!me || !json || !Modem_Component_IsReady(me) || me->report_requested ||
+       me->runtime_op!=MODEM_RUNTIME_NONE || me->report_result_available || me->draining) { return false; }
+    n=strlen(json); if(!n || n>=sizeof(me->report_payload)) { return false; }
+    memcpy(me->report_payload,json,n+1U); me->report_frozen=true;me->report_diagnostic=true;me->report_requested=true;
+    return true;
+}
+bool Modem_Component_TakeDiagnosticResult(ModemComponent *me,bool *success) {
+    if(!me || !success || !me->report_diagnostic || !me->report_result_available) { return false; }
+    *success=me->report_success;me->report_result_available=false;return true;
+}
 bool Modem_Component_RequestStoredReport(ModemComponent *me) {
     if(!me || !Modem_Component_IsReady(me) || me->report_requested || me->runtime_op==MODEM_RUNTIME_REPORT ||
        me->data.timestamp_ms==0U || me->data.record_id==0U || !buildReport(me)) { return false; }
+    me->report_diagnostic=false;
     (void)strcpy(me->report_payload,me->payload); me->report_frozen=true;
     me->report_requested=true; return true;
 }
@@ -1988,6 +2002,7 @@ void Modem_Component_Process(ModemComponent *me) {
 
 void Modem_Component_RequestReport(ModemComponent *me) {
     if (me != (ModemComponent *)0 && !me->report_requested) {
+        me->report_diagnostic=false;
         me->report_requested = true; me->report_frozen = false;
         me->report_payload[0] = '\0';
         me->signal_requested = true;
@@ -2006,7 +2021,7 @@ void Modem_Component_RequestSessionCheck(ModemComponent *me) {
     }
 }
 char const *Modem_Component_TakeReportResult(ModemComponent *me, bool *success) {
-    if (!me->report_result_available || success == (bool *)0) { return (char const *)0; }
+    if (me->report_diagnostic || !me->report_result_available || success == (bool *)0) { return (char const *)0; }
     *success = me->report_success; me->report_result_available = false;
     return me->report_payload;
 }

@@ -4,6 +4,22 @@
 #include "workflow_test.c"
 #undef main
 #include "../../app/modem.c"
+#ifdef TEST_FAULT_RECORDS
+#include "bsp_fault_internal.h"
+void BSP_print(char const *s) { (void)s; }
+#endif
+static uint32_t fault_cooldown;
+#ifdef TEST_RESET_SLEEP_REAL
+static bool reset_resume,reset_button,reset_enabled;
+static uint32_t reset_deadline,exported_deadline;
+bool BSP_resetSleepResume(uint32_t *deadline,bool *enabled) {
+    if(!reset_resume) { return false; }
+    *deadline=reset_deadline;*enabled=reset_enabled;return true;
+}
+bool BSP_resetSleepButton(void) { return reset_button; }
+void BSP_resetSleepSchedule(uint32_t deadline,bool enabled) { (void)enabled;exported_deadline=deadline; }
+#endif
+uint32_t Test_faultCooldownMs(uint32_t period) { return fault_cooldown?(period>fault_cooldown?period:fault_cooldown):0U; }
 static QActive testBleActor;
 QActive * const AO_Ble=&testBleActor;
 #if APP_CFG_STOP_ENABLE != 0U
@@ -98,6 +114,12 @@ static void powerHead(uint64_t sequence,uint64_t saved,uint64_t ack,bool backlog
     strcpy(e.record.device_id,"NODE0001"); (void)active(&l_modem,&e.super);
 }
 static void powerReset(bool valid) {
+#ifdef TEST_FAULT_RECORDS
+    BSP_faultStoreBoot(true,false,0U);
+#endif
+#ifdef TEST_RESET_SLEEP_REAL
+    reset_resume=reset_button=false;reset_enabled=true;exported_deadline=0U;
+#endif
     memset(&l_modem,0,sizeof(l_modem)); clock_ms=0U; powerRead=powerCount=0U;
     powerOns=powerOffs=powerSamples=powerAdverts=powerLogs=0U;
     input_size=writes=submitted_count=completion_requests=0U; port_status=0U;
@@ -186,7 +208,7 @@ static void testPowerOnline(void) {
     powerRx("OK\r\n"); CHECK(!l_modem.power.published);
     powerRx("+SENDR:0\r\nOK\r\n"); CHECK(l_modem.power.published && powerLogs==1U);
     normal=l_modem.power.normal_until; powerTick(); CHECK(completion_requests==1U);
-    powerHead(2U,0U,1U,true); samples=powerSamples;
+    powerHead(0U,0U,1U,false); samples=powerSamples;
     powerCommand("0D,000A",true); CHECK(App_ModemPower_Remaining(&l_modem.power)==10U); powerReplyDone();
     powerAdvance(1000U); powerCommand("0D,0005",true); CHECK(App_ModemPower_Remaining(&l_modem.power)==5U);
     CHECK(l_modem.power.normal_until==normal); powerReplyDone();
@@ -200,8 +222,69 @@ static void testPowerOnline(void) {
     CHECK(l_modem.clock.status==MODEM_CLOCK_PENDING && powerOn);
     uartIdle=false; powerTick(); CHECK(l_modem.clock.status==MODEM_CLOCK_SUCCESS && powerOn); uartIdle=true;
     storeIdle=false; powerTick(); CHECK(powerOn); storeIdle=true; powerTick();
-    CHECK(!powerOn && powerSamples==samples && l_modem.history.head.sequence==2U);
-    puts("PASS actual AO+ML307C+JSON/0D: publish success starts window, overwrite/read/cancel, replies/UART/Store before off; backlog retained");
+    CHECK(!powerOn && powerSamples==samples && !l_modem.history.available);
+    puts("PASS actual AO+ML307C+JSON/0D: empty FIFO window, overwrite/read/cancel, replies/UART/Store before off");
+}
+/** @brief 真实AO连续补传超过首轮120秒；迟到确认、0D取消及10秒边界不截断队列。 */
+static void testBacklogReplay(void) {
+    uint32_t due, origin; unsigned i;
+    CHECK(APP_CFG_HISTORY_REPLAY_MS==10000U);
+    powerBoot(); powerHead(101U,l_modem.history.pending.sequence,100U,true); powerReady();
+    origin=clock_ms; powerTick(); completion_accept=false;
+    powerRx("+SENDR:0\r\nOK\r\n"); powerAdvance(APP_CFG_HISTORY_REPLAY_MS+20U);
+    CHECK(powerOn && l_modem.power.state==MODEM_POWER_ONLINE && powerLogs==1U);
+    CHECK(l_modem.history.complete_sequence==101U && !l_modem.history.completion_posted);
+    powerCommand("0D,0000",true); CHECK(l_modem.power.state==MODEM_POWER_ONLINE); powerReplyDone();
+    completion_accept=true; powerTick(); CHECK(completed_record==101U);
+    powerHead(102U,0U,101U,true); powerTick();
+    for(i=102U;i<=115U;++i) {
+        char id[40]; snprintf(id,sizeof(id),"\"recordId\":\"%u\"",i);
+        CHECK(powerOn && l_modem.component.runtime_op==MODEM_RUNTIME_REPORT);
+        CHECK(l_modem.history.inflight_sequence==i && strstr(l_modem.component.report_payload,id));
+        powerRx("+SENDR:0\r\nOK\r\n"); powerTick(); CHECK(completed_record==i);
+        if(i==115U) { break; }
+        powerHead(i+1U,0U,i,true); due=l_modem.history.next_send;
+        /* 本用例只测发布/电源链，周期小区诊断由既有workflow覆盖。 */
+        l_modem.sessionTicks=l_modem.cellTicks=0U;
+        powerAdvance(due-clock_ms-APP_CFG_MODEM_PROCESS_PERIOD_MS);
+        CHECK(powerOn && l_modem.component.runtime_op==MODEM_RUNTIME_NONE && powerLogs==i-100U);
+        powerTick();
+    }
+    CHECK(clock_ms-origin>APP_CFG_MODEM_ROUND_BUDGET_MS && powerOns==1U && powerLogs==15U && powerSamples==1U);
+    /* 最后一条已发布而确认未到，超过通信窗口仍须等持久进度。 */
+    powerAdvance(APP_CFG_MODEM_ONLINE_MS+20U); CHECK(powerOn && l_modem.history.complete_sequence==115U);
+    powerHead(0U,0U,115U,false); powerTick();
+    CHECK(!powerOn && powerOffs==1U && !l_modem.history.complete_sequence && !l_modem.history.available);
+    puts("PASS replay AO: 15 FIFO records/10s, late durable ACK, cancel hold, progress beyond 120s, one final off without resampling");
+}
+/** @brief 补传没有持久/发送进展时有界退出，命令与链路抖动不能重置发布进展期限。 */
+static void testReplayStall(void) {
+    ModemPower p; uint64_t deadline;
+    App_ModemPower_Init(&p,0U); CHECK(App_ModemPower_Wake(&p));
+    App_ModemPower_Work(&p,true); App_ModemPower_Published(&p);
+    App_ModemPower_Tick(&p,50000U); CHECK(p.state==MODEM_POWER_ONLINE);
+    App_ModemPower_Published(&p); deadline=p.progress_until;
+    App_ModemPower_Tick(&p,120000U); CHECK(p.state==MODEM_POWER_ONLINE);
+    CHECK(App_ModemPower_Hold(&p,1U)); CHECK(App_ModemPower_Hold(&p,0U));
+    App_ModemPower_Link(&p,false); App_ModemPower_Link(&p,true);
+    App_ModemPower_Work(&p,true); CHECK(p.progress_until==deadline);
+    App_ModemPower_Tick(&p,(uint32_t)deadline-1U); CHECK(p.state==MODEM_POWER_ONLINE);
+    App_ModemPower_Tick(&p,(uint32_t)deadline); CHECK(p.state==MODEM_POWER_DRAIN);
+    powerBoot(); powerHead(1U,l_modem.history.pending.sequence,0U,true); powerReady(); powerTick();
+    completion_accept=false; powerRx("+SENDR:0\r\nOK\r\n");
+    powerAdvance(APP_CFG_HISTORY_PROGRESS_TIMEOUT_MS+APP_CFG_MODEM_DRAIN_MS+100U);
+    CHECK(!powerOn && powerOffs==1U && powerOns==1U && powerLogs==1U);
+    CHECK(l_modem.history.available && l_modem.history.complete_sequence==1U);
+    puts("PASS replay stall: publication-only deadline survives hold/link/head activity; stalled ACK retained after bounded off");
+    powerBoot(); powerHead(1U,l_modem.history.pending.sequence,0U,true); powerReady(); powerTick();
+    powerRx("+SENDR:0\r\nOK\r\n"); powerTick(); powerHead(2U,0U,1U,true);
+    powerAdvance(l_modem.history.next_send-clock_ms);
+    CHECK(l_modem.history.inflight_sequence==2U && l_modem.component.runtime_op==MODEM_RUNTIME_REPORT);
+    powerRx("+SENDR:1\r\nOK\r\n");
+    powerAdvance(APP_CFG_HISTORY_PROGRESS_TIMEOUT_MS+APP_CFG_MODEM_DRAIN_MS+100U);
+    CHECK(!powerOn && powerOffs==1U && powerOns==1U && powerLogs==1U);
+    CHECK(l_modem.history.available && l_modem.history.head.sequence==2U && !l_modem.history.complete_sequence);
+    puts("PASS replay failure: negative SENDR and timeout cannot advance FIFO or keep radio on indefinitely");
 }
 static void testPowerButtonAndDrain(void) {
     unsigned samples; powerBoot(); powerHead(1U,l_modem.history.pending.sequence,0U,false);
@@ -361,9 +444,67 @@ int main(void) {
     CHECK(workflowRegressionMain()==0);
     testPowerPolicy(); testPowerOffline(); testPowerOnline(); testPowerButtonAndDrain(); testRecoveryAndInvalidRtc();
     testPrepareBeforeRadio(); testPrepareExceptions(); testPrepareTimeout();
+    testBacklogReplay(); testReplayStall();
+#ifdef TEST_FAULT_RECORDS
+    {
+        BspFaultRecord fault={0},out;char summary[192];uint32_t old;uint64_t normal,progress;unsigned samples,acks;
+        powerBoot();fault.reason=BSP_FAULT_HAL;fault.stage=BSP_FAULT_STAGE_IWDG_UPDATE;BSP_faultStoreCommit(&fault);old=fault.sequence;
+        BSP_faultStoreCommit(&fault);
+        powerHead(1U,l_modem.history.pending.sequence,0U,false);powerReady();powerTick();
+        CHECK(!l_modem.faultAttempted);powerRx("+SENDR:0\r\nOK\r\n");
+        powerTick();CHECK(!l_modem.faultAttempted && completion_requests==1U);
+        normal=l_modem.power.normal_until;progress=l_modem.power.progress_until;samples=powerSamples;acks=completion_requests;
+        powerHead(0U,0U,1U,false);powerTick();
+        CHECK(l_modem.faultAttempted==old && l_modem.component.report_diagnostic);
+        CHECK(strstr(l_modem.component.report_payload,"\"type\":\"fault\"") && strstr(l_modem.component.report_payload,"\"stage\":10"));
+        powerRx("+SENDR:0\r\nOK\r\n");
+        CHECK(BSP_faultRead(&out,true) && out.sequence==fault.sequence);
+        CHECK(powerLogs==1U && powerSamples==samples && completion_requests==acks && !l_modem.history.complete_sequence);
+        CHECK(l_modem.power.normal_until==normal && l_modem.power.progress_until==progress);
+        powerAdvance(APP_CFG_MODEM_ONLINE_MS+200U);CHECK(!powerOn && powerOffs==1U);
+        CHECK(BSP_faultQuery(0U,summary,sizeof(summary)) && !strstr(summary,"EMPTY"));
+        BSP_faultReported(fault.sequence);CHECK(BSP_faultQuery(0U,summary,sizeof(summary)) && strstr(summary,"EMPTY"));
+        puts("PASS actual AO + retained fault slots: durable history first, diagnostic on same round, success clears exact ID, newer fault retained, no history ACK/window renewal");
+        powerBoot();fault.reason=BSP_FAULT_HAL;BSP_faultStoreCommit(&fault);
+        powerHead(1U,l_modem.history.pending.sequence,0U,false);powerReady();powerTick();powerRx("+SENDR:0\r\nOK\r\n");
+        powerTick();powerHead(0U,0U,1U,false);powerTick();CHECK(l_modem.faultAttempted==fault.sequence);
+        powerRx("+SENDR:-1\r\nOK\r\n");CHECK(BSP_faultRead(&out,true) && out.sequence==fault.sequence);
+        Modem_Component_Stop(&l_modem.component);consumeComponentResult(&l_modem);
+        CHECK(BSP_faultRead(&out,true) && out.sequence==fault.sequence && !l_modem.history.complete_sequence);
+        CHECK(powerLogs==1U);
+        puts("PASS actual AO + retained fault slots: negative diagnostic SENDR and cancellation retain the record, no measurement success/ACK");
+    }
+#endif
 #if APP_CFG_STOP_ENABLE != 0U
+    {
+        QEvt period={MODEM_PERIOD_SIG,0U,0U};AppPowerRequestEvt prepare={0};
+        fault_cooldown=600000U;powerReset(true);powerHead(0U,0U,0U,false);powerTick();
+        CHECK(l_modem.cooldownUntil==1200000U && !powerSamples && !powerOn);
+        prepare.super.sig=SYS_POWER_PREPARE_SIG;prepare.epoch=1U;(void)active(&l_modem,&prepare.super);
+        CHECK(lastVote.ready && lastVote.deadline==1200000U);
+        clock_ms=1199999U;(void)active(&l_modem,&period);powerFlush();CHECK(!powerSamples && !powerOn);
+        clock_ms=1200000U;(void)active(&l_modem,&period);powerFlush();CHECK(powerSamples==1U && !powerOn && !l_modem.cooldownUntil);
+        powerCommitSample();CHECK(powerOn);fault_cooldown=0U;
+        puts("PASS actual AO fault cooldown exports STOP deadline, suppresses startup RF and samples once at expiry");
+    }
     testStopDeadlines();
     puts("STOP deadline tests: 5 groups passed (actual Modem AO)");
+#ifdef TEST_RESET_SLEEP_REAL
+    /* 新启动读取Flash再恢复AO，不能把这段启动时间累加成上传周期偏移。 */
+    powerReset(true);reset_resume=true;reset_deadline=1200000U;clock_ms=1200500U;
+    powerHead(0U,0U,0U,false);powerTick();
+    CHECK(powerSamples==1U && !powerOn && l_modem.scheduleMs==1200000U && exported_deadline==2400000U);
+    powerTick();CHECK(powerSamples==1U);powerCommitSample();CHECK(powerOn);
+    powerReset(true);reset_resume=reset_button=true;reset_deadline=1200000U;clock_ms=100000U;
+    powerHead(0U,0U,0U,false);powerTick();CHECK(powerSamples==1U && !powerOn && l_modem.scheduleMs==0U && exported_deadline==1200000U);
+    powerReset(true);reset_resume=true;reset_deadline=1200000U;clock_ms=1198000U;
+    powerHead(0U,0U,0U,false);powerTick();CHECK(!powerSamples && !powerOn && exported_deadline==1200000U);
+    powerReset(true);reset_resume=true;reset_enabled=false;reset_deadline=1200000U;clock_ms=1200000U;
+    powerHead(0U,0U,0U,false);powerTick();CHECK(!powerSamples && !powerOn && !l_modem.component.report_enabled);
+    powerReset(true);reset_resume=true;reset_deadline=20U;clock_ms=30U;
+    powerHead(0U,0U,0U,false);powerTick();CHECK(powerSamples==1U && l_modem.scheduleMs==20U && exported_deadline==1200020U);
+    puts("PASS reset sleep actual AO: delayed Flash init, button/early wake, disabled report, uptime wrap; no duplicate sample and fixed next deadline");
 #endif
-    puts("power tests: 10 groups passed (actual Modem AO, hardware/Store boundary model)"); return 0;
+#endif
+    puts("power tests: 12 groups passed (actual Modem AO, hardware/Store boundary model)"); return 0;
 }

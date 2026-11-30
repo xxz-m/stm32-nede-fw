@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdarg.h>
 #define CHECK(x) do { if(!(x)) { fprintf(stderr,"STOP FAIL %d: %s\n",__LINE__,#x); exit(1); } } while(0)
 static QActive actors[6];
 QActive * const AO_Node=&actors[0],*const AO_Sensor=&actors[1],*const AO_Store=&actors[2];
@@ -16,11 +17,19 @@ static uint32_t now,wake,prepared_epoch,prepared_deadline;
 static bool allowed;
 static unsigned prepares,resumes,activities;
 static BspPowerWakeSink sink;
+static unsigned diag_lines;
+static char diag_line[192];
 typedef union { uint64_t align; unsigned char data[64]; } Block;
 static Block blocks[64]; static unsigned allocated;
 static AppPowerRequestEvt requests[5];
 static AppPowerVoteEvt votes[5]; static unsigned vote_count;
-void SVC_Log_Printf(svc_log_lvl_t level,char const *format,...) { (void)level;(void)format; }
+void SVC_Log_Printf(svc_log_lvl_t level,char const *format,...) {
+    (void)level;
+    if(strstr(format,"power: wait")) {
+        va_list args; va_start(args,format);
+        (void)vsnprintf(diag_line,sizeof(diag_line),format,args); va_end(args); ++diag_lines;
+    }
+}
 void *testEventAllocate(size_t size,QSignal sig) {
     QEvt *e; CHECK(allocated<64U && size<=64U); e=(QEvt *)blocks[allocated++].data;
     memset(e,0,size); e->sig=sig; return e;
@@ -43,6 +52,9 @@ void BSP_powerPrepare(uint32_t epoch,uint32_t deadline) {
 }
 void BSP_powerCancel(void) { allowed=false; }
 uint32_t BSP_powerTakeWake(void) { uint32_t r=wake; wake=0U; return r; }
+void BSP_powerDiagnostic(BspPowerDiagnostic *out) {
+    *out=(BspPowerDiagnostic){BSP_POWER_BLOCK_I2C_WIRE,7U,120000U};
+}
 void BSP_powerSetSink(BspPowerWakeSink s) { sink=s; }
 static void send(SystemPower *p,QTimeEvt *t,unsigned sig) {
     QEvt e={(QSignal)sig,0U,0U}; (void)App_SystemPower_Handle(p,&e,t,false);
@@ -79,7 +91,7 @@ int main(void) {
     begin(&p,&t); { AppPowerVoteEvt late={0}; late.super.sig=SYS_POWER_VOTE_SIG;
         late.epoch=p.epoch-1U; late.owner=0U; late.ready=true;
         (void)App_SystemPower_Handle(&p,&late.super,&t,false); CHECK(p.votes==0U); }
-    vote(&p,&t,0U,false,now+60000U); CHECK(!p.preparing && !allowed && t.ctr);
+    vote(&p,&t,0U,false,now+60000U); CHECK(!p.preparing && !allowed && t.ctr && p.last_busy==APP_POWER_NODE);
     begin(&p,&t); now+=APP_CFG_SYSTEM_PROCESS_PERIOD_MS; send(&p,&t,SYSTEM_TICK_SIG);
     CHECK(!p.preparing && !allowed); puts("PASS activity cancellation, late-epoch rejection, busy veto and lost-vote timeout restore");
     wake=BSP_WAKE_RTC|BSP_WAKE_BUTTON; send(&p,&t,SYS_POWER_WAKE_SIG);
@@ -102,5 +114,21 @@ int main(void) {
     App_Power_Wait(&t,1200000U); CHECK(t.ctr==60000U); App_Power_Wait(&t,0U); CHECK(t.ctr==1U);
     App_Power_Timer(&t,false,2U); CHECK(!t.ctr); App_Power_Timer(&t,true,2U); CHECK(t.ctr==2U);
     puts("PASS millisecond wrap, 16-bit long-time-event chunk, zero deadline and demand timer restart");
-    puts("STOP coordinator tests: 4 groups passed"); return 0;
+    now=0U; App_SystemPower_Init(&p); p.fault=true; p.last_busy=APP_POWER_STORE; diag_lines=0U;
+    i=t.ctr;
+    for(now=0U;now<APP_CFG_STOP_DIAG_INTERVAL_MS;now+=APP_CFG_SYSTEM_PROCESS_PERIOD_MS) { send(&p,&t,SYSTEM_TICK_SIG); }
+    CHECK(!diag_lines); send(&p,&t,SYSTEM_TICK_SIG); CHECK(t.ctr==i);
+#if APP_CFG_STOP_DIAG_ENABLE != 0U
+    CHECK(diag_lines==1U && strstr(diag_line,"owner=store") && strstr(diag_line,"bsp=00004000"));
+    CHECK(strstr(diag_line,"attempts=7") && strstr(diag_line,"slept_ms=120000"));
+#endif
+    n=diag_lines; ++now; send(&p,&t,SYSTEM_TICK_SIG); CHECK(diag_lines==n);
+    p.last_diag_ms=0xFFFFFF00U; now=p.last_diag_ms+APP_CFG_STOP_DIAG_INTERVAL_MS; send(&p,&t,SYSTEM_TICK_SIG);
+#if APP_CFG_STOP_DIAG_ENABLE != 0U
+    CHECK(diag_lines==n+1U);
+#else
+    CHECK(!diag_lines);
+#endif
+    puts("PASS existing-tick diagnostics: busy owner/hardware reason, bounded log rate, no rearm and uptime wrap");
+    puts("STOP coordinator tests: 5 groups passed"); return 0;
 }

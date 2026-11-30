@@ -1,0 +1,34 @@
+﻿/** @file app_config.h
+ * @brief Bootloader 全层配置；STM32F103C8T6，裸机轮询，项目独立实现。
+ */
+#ifndef APP_CONFIG_H
+#define APP_CONFIG_H
+#define IAP_BOOT_BASE       0x08000000UL
+#define IAP_APP_BASE        0x08004000UL
+#define IAP_APP_END         0x0800F400UL /* 后续两页保留设备配置。 */
+#define IAP_META_BASE       0x0800FC00UL
+#define IAP_FLASH_END       0x08010000UL
+#define IAP_PAGE_SIZE       1024UL
+#define IAP_APP_MAX         (IAP_APP_END - IAP_APP_BASE)
+#define IAP_RAM_BASE        0x20000000UL
+#define IAP_RAM_END         0x20005000UL
+#define IAP_IMAGE_MAGIC     0x31504149UL
+#define IAP_BOARD_ID        0x0103C808UL
+#define IAP_FORMAT          1UL
+#define IAP_COMMIT          0xA55A3CC3UL
+#define IAP_BOOT_REQUEST    0xB007U
+#define IAP_HEADER_SIZE     32U
+#define APP_CFG_BOOT_WAIT_MS 3000U
+#define APP_CFG_UART_POLL_MS 2U
+#define APP_CFG_UART_TX_MS   1000U
+#define APP_CFG_YM_BLOCK     1024U
+#define APP_CFG_YM_FRAME_MS  1000U
+#define APP_CFG_YM_REPLY_MS  10000U
+#define APP_CFG_YM_HELLO_MS  1000U
+#define APP_CFG_YM_DRAIN_MS  200U
+#define APP_CFG_YM_RETRIES   10U
+#define APP_CFG_YM_HELLOS    60U
+#define APP_CFG_IAP_DEFAULT_ADDRESS 0xFFU
+#define APP_CFG_IAP_CONTROL_VERSION 2U
+#define APP_CFG_IAP_CONTROL_GAP_MS 10U
+#endif

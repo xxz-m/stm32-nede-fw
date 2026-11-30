@@ -48,9 +48,12 @@ def main():
         assert f'void {handler}_IRQHandler(' not in core_irq, f'{handler} handler must only exist in BSP'
     ioc=(ROOT/'app.ioc').read_text(encoding='utf-8-sig')
     baud = re.search(r'^USART2.BaudRate=(\d+)$', ioc, re.M)[1]
+    prescaler = re.search(r'^SPI1\.BaudRatePrescaler=(SPI_BAUDRATEPRESCALER_\d+)$', ioc, re.M)[1]
     config = (ROOT/'App/app/app_config.h').read_text(encoding='utf-8-sig')
+    core_main = (ROOT/'Core/Src/main.c').read_text(encoding='utf-8-sig')
     assert re.search(r'^#define APP_CFG_RS485_BAUD (\d+)U', config, re.M)[1] == baud
-    assert f'huart2.Init.BaudRate = {baud};' in (ROOT/'Core/Src/main.c').read_text(encoding='utf-8-sig')
+    assert f'huart2.Init.BaudRate = {baud};' in core_main
+    assert f'hspi1.Init.BaudRatePrescaler = {prescaler};' in core_main
     bsp=(ROOT/'App/bsp/bsp.c').read_text(encoding='utf-8-sig')
     for irq in ('SPI1','DMA1_Channel2','DMA1_Channel3','EXTI0','EXTI1','EXTI15_10'):
         assert f'NVIC.{irq}_IRQn=true\\:5\\:0' in ioc, f'Unsafe IOC priority: {irq}'
@@ -72,9 +75,10 @@ def main():
             if p.is_file() and p.suffix in ('.c','.h'):
                 before=(baseline/p.name).read_text(encoding='utf-8-sig')
                 if p.name == 'main.c':
-                    baud = re.search(r'^USART2.BaudRate=(\d+)$', ioc, re.M)[1]
                     before = re.sub(r'(huart2.Init.BaudRate = )\d+(;)',
                                     lambda m: m[1] + baud + m[2], before)
+                    before = re.sub(r'(hspi1\.Init\.BaudRatePrescaler = )SPI_BAUDRATEPRESCALER_\d+(;)',
+                                    lambda m: m[1] + prescaler + m[2], before)
                 assert without_user(before)==without_user(p.read_text(encoding='utf-8-sig')), f'Generated region differs: {p}'
     check_readability()
     print(f'PASS: {len(refs)} source references, missing=0; {checked} own source/port files; '

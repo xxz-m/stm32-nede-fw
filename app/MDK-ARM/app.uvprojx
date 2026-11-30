@@ -533,9 +533,6 @@
           </Files>
         </Group>
         <Group>
-          <GroupName>::CMSIS</GroupName>
-        </Group>
-        <Group>
           <GroupName>Application/User/Core</GroupName>
           <Files>
             <File>
@@ -598,6 +595,16 @@
               <FileType>1</FileType>
               <FilePath>../App/app/sensor_scl3300.c</FilePath>
             </File>
+            <File>
+              <FileName>sensor_scl3300_config.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/app/sensor_scl3300_config.c</FilePath>
+            </File>
+            <File>
+              <FileName>sensor_scl3300_monitor.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/app/sensor_scl3300_monitor.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -633,6 +640,11 @@
               <FileType>1</FileType>
               <FilePath>../App/service/svc_log.c</FilePath>
             </File>
+            <File>
+              <FileName>svc_lp_filter.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/service/svc_lp_filter.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -647,26 +659,6 @@
               <FileName>drv_scl3300.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/driver/drv_scl3300.c</FilePath>
-            </File>
-            <File>
-              <FileName>drv_scl3300_init.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>../App/driver/drv_scl3300_init.c</FilePath>
-            </File>
-            <File>
-              <FileName>drv_scl3300_recovery.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>../App/driver/drv_scl3300_recovery.c</FilePath>
-            </File>
-            <File>
-              <FileName>drv_scl3300_sample.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>../App/driver/drv_scl3300_sample.c</FilePath>
-            </File>
-            <File>
-              <FileName>drv_scl3300_spi.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>../App/driver/drv_scl3300_spi.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -697,6 +689,11 @@
               <FileName>bsp_rs485_buffer.c</FileName>
               <FileType>1</FileType>
               <FilePath>../App/bsp/bsp_rs485_buffer.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_sample_timer.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/bsp/bsp_sample_timer.c</FilePath>
             </File>
             <File>
               <FileName>bsp_spi.c</FileName>
@@ -789,6 +786,9 @@
               <FilePath>../Qpc/port/qv/src/qv_port.c</FilePath>
             </File>
           </Files>
+        </Group>
+        <Group>
+          <GroupName>::CMSIS</GroupName>
         </Group>
       </Groups>
     </Target>

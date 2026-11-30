@@ -25,6 +25,8 @@ enum AppSignals
     SENSOR_SIG_BASE = RS485_SIG_END, /**< 采样信号段起点。 */
     SENSOR_TICK_SIG = SENSOR_SIG_BASE, /**< 10ms驱动超时/初始化和打印后备事件。 */
     SENSOR_SPI_SIG, /**< SPI DMA/传感器EXTI合并通知，驱动仍由AO推进。 */
+    SENSOR_SAMPLE_SIG, /**< TIM2 采样时基到期，发起一组采样。 */
+    SENSOR_RX_SIG, /**< RS485 收到完整段，交给协议会话解析。 */
     SENSOR_PAUSE_SIG, /**< 暂停采样并取消在途SPI事务。 */
     SENSOR_RESUME_SIG, /**< 重新初始化传感器并恢复采样。 */
     SENSOR_SIG_END = SENSOR_SIG_BASE + 32, /**< 采样信号段上界，预留32个编号。 */

@@ -1,6 +1,7 @@
-﻿/* App层：采样先存后发，失败/断网保留，MQTT恢复按分钟FIFO补传；STM32F103/QV。 */
+﻿/* App层：采样先存后发，失败/断网保留，MQTT恢复按10秒FIFO补传；STM32F103/QV。 */
 #include "modem_history.h"
 #include "svc_log.h"
+#include "bsp.h"
 #include <string.h>
 #include <stdio.h>
 void App_ModemHistory_Init(ModemHistory *h) { memset(h,0,sizeof(*h)); }
@@ -16,7 +17,7 @@ void App_ModemHistory_Head(ModemHistory *h,HistoryHeadEvt const *e,uint32_t now)
     h->available=e->available;
     if(e->available) { h->head=e->record; }
     else { h->backlog=false; }
-    /* 首条随队首就绪立即发送；持久确认换头不能重新推迟或绕过后续60秒间隔。 */
+    /* 首条随队首就绪立即发送；持久确认换头不能重新推迟或绕过后续10秒间隔。 */
     if(changed && !h->paced) { h->next_send=now; }
 }
 /** @brief 小区字段只收完整32位十六进制，未知或超范围不冒充0。 */
@@ -61,6 +62,7 @@ static bool prepare(ModemHistory *h,ModemComponent *c) {
     if((r->flags&HISTORY_VALID_TAC)!=0U) { (void)snprintf(c->data.tac,sizeof(c->data.tac),"%lx",(unsigned long)r->tac); }
     if((r->flags&HISTORY_VALID_CELL)!=0U) { (void)snprintf(c->data.cell_id,sizeof(c->data.cell_id),"%lx",(unsigned long)r->cell); }
     (void)Modem_Component_SetReportMask(c,r->report_mask);
+    BSP_faultCheckpoint(4U,0U,BSP_FAULT_STAGE_SUBMIT,r->sequence);
     accepted=Modem_Component_RequestStoredReport(c);
     c->data=live; (void)Modem_Component_SetReportMask(c,mask);
     return accepted;
@@ -85,6 +87,7 @@ void App_ModemHistory_ProcessGated(ModemHistory *h,ModemComponent *c,uint32_t no
     if(!allow_send || !h->ready || !h->available || !c->report_enabled || c->report_requested || c->runtime_op==MODEM_RUNTIME_REPORT ||
        (int32_t)(now-h->next_send)<0) { return; }
     h->paced=true;
+    BSP_faultCheckpoint(4U,0U,BSP_FAULT_STAGE_PREPARE,h->head.sequence);
     if(prepare(h,c)) { h->inflight_sequence=h->head.sequence; h->next_send=now+APP_CFG_HISTORY_REPLAY_MS; }
     else { h->next_send=now+APP_CFG_HISTORY_REPLAY_MS; LOG_E("history: report rejected; record retained"); }
 }

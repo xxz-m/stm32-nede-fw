@@ -50,6 +50,7 @@
 *===========================================================================*/
 
 #include "command_dispatch.h"
+#include "bsp.h"
 
 #include "app_config.h"
 #include "store.h"
@@ -291,6 +292,24 @@ bool App_Command_Dispatch(AppCommandRequest const *request,
     result->error_code = 0U;
     result->raw[0] = '\0';
 
+#if APP_CFG_FAULT_TEST_ENABLE != 0U
+    if(request->source==APP_COMMAND_SOURCE_SERIAL && request->command.kind==SVC_AT_KIND_SET && strcmp(request->command.param,"faulttest")==0) {
+        (void)BSP_faultTest(request->command.value);return putText(result,APP_COMMAND_RESULT_ERROR,2U,"+CME ERROR:2\r\n");
+    }
+#endif
+    /* 故障查询/清除只从本地调试口进入，不扩大云端或BLE写权限。 */
+    if(strcmp(request->command.param,"fault")==0 || strcmp(request->command.param,"faultclear")==0) {
+        unsigned page=0U;
+        if(request->source!=APP_COMMAND_SOURCE_SERIAL) { return putText(result,APP_COMMAND_RESULT_ERROR,4U,"+CME ERROR:4\r\n"); }
+        if(strcmp(request->command.param,"faultclear")==0) {
+            if(request->command.kind!=SVC_AT_KIND_SET || strcmp(request->command.value,"CONFIRM")!=0) { return putText(result,APP_COMMAND_RESULT_ERROR,2U,"+CME ERROR:2\r\n"); }
+            BSP_faultClear();return putText(result,APP_COMMAND_RESULT_DONE,0U,"OK\r\n");
+        }
+        if(request->command.kind==SVC_AT_KIND_SET && request->command.value[0]>='0' && request->command.value[0]<='3' && request->command.value[1]=='\0') { page=(unsigned)(request->command.value[0]-'0'); }
+        else if(request->command.kind!=SVC_AT_KIND_GET) { return putText(result,APP_COMMAND_RESULT_ERROR,2U,"+CME ERROR:2\r\n"); }
+        if(!BSP_faultQuery(page,result->raw,sizeof(result->raw))) { return putText(result,APP_COMMAND_RESULT_ERROR,2U,"+CME ERROR:2\r\n"); }
+        result->status=APP_COMMAND_RESULT_DONE;return true;
+    }
     switch (request->command.kind) {
         /* `AT` 握手：只证明通路活着，没有任何副作用 */
         case SVC_AT_KIND_PING:

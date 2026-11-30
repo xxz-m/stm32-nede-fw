@@ -5,6 +5,7 @@
 #include "app_signals.h"
 #include "bsp.h"
 #include "svc_log.h"
+#if !APP_CFG_SCL3300_PROTOCOL
 typedef struct
 {
     QActive super; /**< QP基类，必须为首成员。 */
@@ -129,3 +130,4 @@ void Rs485_ctor(void)
     l_rs485.stopping = false;
 }
 
+#endif /* !APP_CFG_SCL3300_PROTOCOL */

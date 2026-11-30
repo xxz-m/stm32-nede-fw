@@ -23,6 +23,35 @@
 /*! 构建时间戳：由编译器自动填入（__DATE__ __TIME__），启动横幅会打印 */
 #define APP_CFG_FW_BUILD_DATE       __DATE__ " " __TIME__
 
+/* 看门狗与故障记录分别回退；硬件IWDG启动后仅复位可关闭。 */
+#ifndef APP_CFG_WATCHDOG_ENABLE
+#define APP_CFG_WATCHDOG_ENABLE          (1U)
+#endif
+#ifndef APP_CFG_FAULT_ENABLE
+#define APP_CFG_FAULT_ENABLE             (1U)
+#endif
+#ifndef APP_CFG_FAULT_TEST_ENABLE
+#define APP_CFG_FAULT_TEST_ENABLE        (0U)
+#endif
+/* 用户改选复位后休眠：0保留原10秒维护分段；不自动修改Option Bytes。 */
+#ifndef APP_CFG_RESET_SLEEP_ENABLE
+#define APP_CFG_RESET_SLEEP_ENABLE       (1U)
+#endif
+#define APP_CFG_RESET_SLEEP_MAX_MS       (1800000UL)
+#ifndef APP_CFG_RESET_SLEEP_BOOT_GUARD
+#define APP_CFG_RESET_SLEEP_BOOT_GUARD   (1000000UL)
+#endif
+#define APP_CFG_WATCHDOG_SLEEP_MS        (10000UL)
+#ifndef APP_CFG_WATCHDOG_START_GUARD
+#define APP_CFG_WATCHDOG_START_GUARD     (1000000UL)
+#endif
+#define APP_CFG_HEALTH_PERIOD_MS         (1000UL)
+#define APP_CFG_HEALTH_TIMEOUT_MS        (3000UL)
+#define APP_CFG_FAULT_HEALTHY_MS         (120000UL)
+#define APP_CFG_FAULT_COOLDOWN_MS        (600000UL)
+#define APP_CFG_FAULT_RAM_BASE           (0x2000BC00UL)
+#define APP_CFG_FAULT_RAM_SIZE           (1024UL)
+
 /* 日志等级（数值越大越详细） -----------------------------------------------*/
 #define APP_CFG_LOG_LVL_NONE        (0)
 #define APP_CFG_LOG_LVL_ERROR       (1)
@@ -88,6 +117,11 @@
 #endif
 #define APP_CFG_STOP_DEBUG_WINDOW_MS       (120000UL)
 #define APP_CFG_STOP_CLOCK_TIMEOUT_MS      (100U)
+/* 仅在已有System检查事件中低频输出拒睡原因，不新增定时器或唤醒源。 */
+#ifndef APP_CFG_STOP_DIAG_ENABLE
+#define APP_CFG_STOP_DIAG_ENABLE           (1U)
+#endif
+#define APP_CFG_STOP_DIAG_INTERVAL_MS      (10000UL)
 /* STOP前保存并收拢GPIO/外设时钟；0用于实板对照，不改变原睡眠准入。 */
 #ifndef APP_CFG_STOP_IO_ENABLE
 #define APP_CFG_STOP_IO_ENABLE             (1U)
@@ -158,8 +192,8 @@
 #define APP_CFG_CONFIG_IDENTITY_SIZE      (0x4000UL)
 #define APP_CFG_CONFIG_CHECKPOINT_OFFSET  (0xC000UL)
 #define APP_CFG_CONFIG_CHECKPOINT_SIZE    (0x4000UL)
-/* 云端校时/离线队列：UTC毫秒，整组4个16位寄存器写入；LSE晶振已由用户确认。 */
-#define APP_CFG_RTC_PRESCALER             (32767UL)
+/* 云端校时/离线队列：UTC毫秒，整组4个16位寄存器写入；LSI按标称40 kHz分频。 */
+#define APP_CFG_RTC_PRESCALER             (40000UL - 1UL)
 #define APP_CFG_RTC_VALID_MAGIC           (0x5243U)
 #define APP_CFG_TIME_MIN_MS               (1704067200000ULL) /* 2024-01-01 UTC */
 #define APP_CFG_TIME_MAX_MS               (4102444800000ULL) /* 2100-01-01 UTC，不含 */
@@ -169,7 +203,9 @@
 #define APP_CFG_HISTORY_RECORD_SIZE       (128U)
 #define APP_CFG_HISTORY_CHECKPOINT_SIZE   (64U)
 #define APP_CFG_HISTORY_PENDING_DEPTH     (4U)
-#define APP_CFG_HISTORY_REPLAY_MS         (60000UL)
+#define APP_CFG_HISTORY_REPLAY_MS         (10000UL)
+/* 积压补传只由发布成功续期；存储卡住、发布失败及链路抖动不能无限耗电。 */
+#define APP_CFG_HISTORY_PROGRESS_TIMEOUT_MS (120000UL)
 #define APP_CFG_HISTORY_RETRY_MS          (1000UL)
 #ifndef APP_CFG_HISTORY_SECTORS
 #define APP_CFG_HISTORY_SECTORS           (APP_CFG_STORAGE_DATA_SIZE / APP_CFG_FLASH_SECTOR_SIZE)
@@ -182,6 +218,10 @@
  * NOTE (2026-09-30)：按用户确认改用 W25Q32，恢复存储开关；默认 SN 保持现值。
  * 开启存储后，默认 SN 是未配置哨兵，需串口写入实际设备 SN 才允许 4G 上线。 */
 #define APP_CFG_STORE_ENABLE            (1U)
+/* 当前实板仅使用SPI Flash；1保留旧EEPROM/扫描，0关闭闲置I2C及PB6/PB7数字输入。 */
+#ifndef APP_CFG_I2C_ENABLE
+#define APP_CFG_I2C_ENABLE                (0U)
+#endif
 /*! I2C 从机 7 位地址。AT24C04 的 A1/A2 全部接地时为 0x50（用户 2026-09-27 确认）。
 *  换接线只改这一行；地址不确定时用调试口的 `AT+I2C?` 扫描确认。 */
 #define APP_CFG_STORE_I2C_ADDR          (0x50U)
@@ -451,6 +491,8 @@
 #define APP_CFG_MODEM_COMMAND_SIZE             (1024U) /* 时间戳/recordId扩展后仍容纳MN316完整HEX发布命令。 */
 #define APP_CFG_MODEM_RESPONSE_SIZE            (512U)
 #define APP_CFG_MODEM_PAYLOAD_SIZE             (384U)
+/* 独立冻结发布缓冲兼容完整故障现场，其余命令响应/测量缓冲不扩大。 */
+#define APP_CFG_MODEM_DIAGNOSTIC_SIZE          (768U)
 #define APP_CFG_MODEM_URC_SIZE                 (512U)
 #define APP_CFG_MODEM_LINE_SIZE                (512U)
 #define APP_CFG_MODEM_TOPIC_SIZE               (128U)
@@ -599,7 +641,7 @@
 #define APP_CFG_MODEM_PREPARE_TIMEOUT_MS       (120000U)
 /* 首次历史扫描可能持续近一分钟，有限频率输出等待原因以区分静默和停摆。 */
 #define APP_CFG_MODEM_PREPARE_LOG_MS           (10000U)
-/* 2026-10-29用户确认：首发成功后默认在线10秒，0D仍可延长；不改变有界收尾。 */
+/* 2026-10-31用户调整：历史清空后按最后发布成功起10秒收尾；积压优先，0D仍可延长。 */
 #define APP_CFG_MODEM_ONLINE_MS                (10000U)
 /* 已落盘配置先只读核验，匹配则跳过重复写配置/RESET，失败仍走原完整计划。 */
 #ifndef APP_CFG_MODEM_STARTUP_VERIFY_ENABLE

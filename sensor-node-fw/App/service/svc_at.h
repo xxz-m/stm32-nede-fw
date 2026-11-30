@@ -11,6 +11,8 @@
 *
 *   AT                     握手                   -> OK
 *   AT&F                   恢复编译期默认值并落盘   -> OK
+*   AT+FAULT? / AT+FAULT=0..3 查故障现场（本地只读）
+*   AT+FAULTCLEAR="CONFIRM"  本地确认清除现场
 *   AT+CFG?                查参数存储运行状态       -> +CFG:<8 个逗号分隔字段>
 *   AT+I2C?                扫描 I2C 总线            -> OK（结果以 +I2C:<地址> 上报）
 *   AT+VER?                查固件版本与编译时间     -> +VER:"<版本>","<日期>"

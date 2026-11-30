@@ -7,6 +7,7 @@ static bool l_requested;
 static uint8_t l_address, l_count;
 /** @brief 受理一次扫描；重复请求不重置当前进度。 */
 bool App_Store_ScanRequest(void) {
+    if(APP_CFG_I2C_ENABLE==0U) { return false; }
     if (l_requested) { return false; }
     l_requested = true; l_address = APP_CFG_STORE_SCAN_FIRST; l_count = 0U; return true;
 }

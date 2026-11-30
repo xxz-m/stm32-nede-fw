@@ -22,7 +22,8 @@
 #>
 param(
     [string]$Root = '',
-    [switch]$Keep
+    [switch]$Keep,
+    [string[]]$Defines = @()
 )
 
 $ErrorActionPreference = 'Continue'
@@ -93,6 +94,7 @@ foreach ($lib in @(Get-ChildItem (Join-Path $Root 'ThirdParty') -Directory -Erro
 $inc = @($inc | Select-Object -Unique)
 $common = @('-mcpu=cortex-m3', '-mthumb', '-std=c11', '-O1', '-Wall',
     '-DUSE_HAL_DRIVER', '-DSTM32F103xE', '-DQV_PRJ') + ($inc | ForEach-Object { '-I' + $_ })
+$common += @($Defines | ForEach-Object { '-D' + $_ })
 
 # -------------------------------------------------------------------- 源文件清单
 $src = @()
@@ -120,7 +122,7 @@ void _start(void) { (void)main(); for (;;) { } }
 void Default_Handler(void) { for (;;) { } }
 __attribute__((section(".isr_vector"), used))
 void (* const g_vectors[])(void) = {
-    (void (*)(void))0x2000C000U,  /* 初始栈指针（48K RAM 顶部） */
+    (void (*)(void))0x2000BC00U,  /* 初始栈指针（48K RAM 顶部） */
     _start,
     Default_Handler,
     Default_Handler,
@@ -164,11 +166,28 @@ if ($log.Count -gt 0) { $log | Select-Object -First 50 }
 if ($errCount -eq 0) {
     $elf = Join-Path $objdir 'smoke.elf'
     $map = Join-Path $objdir 'smoke.map'
+    $ld = Join-Path $objdir 'fault.ld'
+    $layout = @'
+MEMORY {
+ FLASH (rx) : ORIGIN = 0x08000000, LENGTH = 256K
+ RAM (rwx) : ORIGIN = 0x20000000, LENGTH = 47K
+ FAULT (rw) : ORIGIN = 0x2000BC00, LENGTH = 1K
+}
+SECTIONS {
+ .text : { *(.isr_vector) *(.text*) *(.rodata*) } > FLASH
+ .ARM.extab : { *(.ARM.extab*) } > FLASH
+ .ARM.exidx : { __exidx_start = .; *(.ARM.exidx*) __exidx_end = .; } > FLASH
+ .data : { *(.data*) } > RAM AT > FLASH
+ .fault_retained (NOLOAD) : { KEEP(*(.bss.fault_retained)) } > FAULT
+ .bss (NOLOAD) : { *(.bss*) *(COMMON) end = .; _end = .; } > RAM
+}
+'@
+    [IO.File]::WriteAllText($ld,$layout,[Text.UTF8Encoding]::new($false))
     $linkArgs = @(
-        '-Wl,--defsym=_estack=0x2000C000',
+        '-Wl,--defsym=_estack=0x2000BC00',
         '-nostartfiles',
         '--specs=nosys.specs',
-        '-Wl,-Ttext=0x08000000',
+        ('-Wl,-T,' + $ld),
         ('-Wl,-Map=' + $map)
     )
     $linkOut = (& $gcc @common @linkArgs $objs -o $elf 2>&1 | Out-String)

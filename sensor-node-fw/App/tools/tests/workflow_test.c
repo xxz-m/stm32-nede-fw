@@ -470,6 +470,20 @@ static void testModem(void) {
     result=Modem_Component_TakeReportResult(&m,&success);
     CHECK(result && success && strcmp(result,saved)==0 && !m.report_requested);
     puts("PASS ML307C frozen JSON retry; plain OK and negative SENDR cannot report success");
+    readyMl307c(&m);
+    CHECK(Modem_Component_RequestDiagnostic(&m,"{\"type\":\"fault\"}"));
+    Modem_Component_Process(&m);feed("+SENDR:0\r\nOK\r\n");Modem_Component_Process(&m);
+    CHECK(!Modem_Component_TakeReportResult(&m,&success));
+    CHECK(Modem_Component_TakeDiagnosticResult(&m,&success) && success);
+    CHECK(!Modem_Component_TakeDiagnosticResult(&m,&success));
+    CHECK(!Modem_Component_TakeReportResult(&m,&success));
+    m.data.timestamp_ms=1793500000000ULL;m.data.record_id=55U;
+    CHECK(Modem_Component_RequestStoredReport(&m));Modem_Component_Process(&m);
+    feed("+SENDR:0\r\nOK\r\n");Modem_Component_Process(&m);
+    CHECK(!Modem_Component_TakeDiagnosticResult(&m,&success));
+    CHECK(Modem_Component_TakeReportResult(&m,&success) && success);
+    puts("PASS diagnostic and history results are disjoint on the same publication slot");
+
     snprintf(line,sizeof(line),"+RECV,2,\"%s\",{\"id\":\"foreign-channel\",\"command\":\"AT\"}\r\n",
              m.topic[MODEM_TOPIC_COMMAND].name);
     feed(line); while(input_size!=0U) { Modem_Component_Process(&m); }
@@ -583,15 +597,15 @@ static void testHistoryWorkflow(void) {
     CHECK(strstr(m.report_payload,"\"timestamp\":1791865200123") && strstr(m.report_payload,"\"recordId\":\"42\""));
     CHECK(strstr(m.report_payload,"\"signal_quality\":24") && m.data.signal_quality==99 && m.data.timestamp_ms==0U);
     strcpy(frozen,m.report_payload); m.report_requested=false; App_ModemHistory_Published(&h,false,10);
-    App_ModemHistory_Process(&h,&m,60009); CHECK(!m.report_requested && h.available);
-    App_ModemHistory_Process(&h,&m,60010); CHECK(m.report_requested && strcmp(frozen,m.report_payload)==0);
-    m.report_requested=false; App_ModemHistory_Published(&h,true,60020);
-    completion_accept=false; App_ModemHistory_Process(&h,&m,60020);
+    App_ModemHistory_Process(&h,&m,10009); CHECK(!m.report_requested && h.available);
+    App_ModemHistory_Process(&h,&m,10010); CHECK(m.report_requested && strcmp(frozen,m.report_payload)==0);
+    m.report_requested=false; App_ModemHistory_Published(&h,true,10020);
+    completion_accept=false; App_ModemHistory_Process(&h,&m,10020);
     CHECK(h.complete_sequence==42U && !h.completion_posted && !m.report_requested && completion_requests==0U);
-    completion_accept=true; App_ModemHistory_Process(&h,&m,60021);
+    completion_accept=true; App_ModemHistory_Process(&h,&m,10021);
     CHECK(h.completion_posted && completion_requests==1U && completed_record==42U);
-    App_ModemHistory_Process(&h,&m,120021); CHECK(!m.report_requested && completion_requests==1U);
-    head.available=false; head.acknowledged=42U; App_ModemHistory_Head(&h,&head,120022);
+    App_ModemHistory_Process(&h,&m,20021); CHECK(!m.report_requested && completion_requests==1U);
+    head.available=false; head.acknowledged=42U; App_ModemHistory_Head(&h,&head,20022);
     CHECK(!h.available && h.complete_sequence==0U);
     m.report_requested=false; m.state=MODEM_COMPONENT_FAILED; head.available=true; head.record.sequence=43U; head.backlog=true;
     App_ModemHistory_Head(&h,&head,70000); App_ModemHistory_Process(&h,&m,70000);
@@ -601,16 +615,16 @@ static void testHistoryWorkflow(void) {
     m.report_requested=false; App_ModemHistory_Published(&h,true,80002); App_ModemHistory_Process(&h,&m,80002);
     CHECK(completed_record==43U && completion_requests==2U);
     head.acknowledged=43U; head.record.sequence=44U; App_ModemHistory_Head(&h,&head,80003);
-    App_ModemHistory_Process(&h,&m,140001); CHECK(!m.report_requested);
-    App_ModemHistory_Process(&h,&m,140002); CHECK(m.report_requested && strstr(m.report_payload,"\"recordId\":\"44\""));
-    m.report_requested=false; App_ModemHistory_Published(&h,true,140003); App_ModemHistory_Process(&h,&m,140003);
+    App_ModemHistory_Process(&h,&m,90001); CHECK(!m.report_requested);
+    App_ModemHistory_Process(&h,&m,90002); CHECK(m.report_requested && strstr(m.report_payload,"\"recordId\":\"44\""));
+    m.report_requested=false; App_ModemHistory_Published(&h,true,90003); App_ModemHistory_Process(&h,&m,90003);
     CHECK(completed_record==44U && completion_requests==3U);
     head.available=false; head.backlog=false; head.acknowledged=44U; App_ModemHistory_Head(&h,&head,200004);
     App_ModemHistory_Process(&h,&m,260004); CHECK(!m.report_requested);
     head.available=true; head.record.sequence=45U; head.record.timestamp_ms=sample_time+600000U;
     App_ModemHistory_Head(&h,&head,800004); App_ModemHistory_Process(&h,&m,800004);
     CHECK(m.report_requested && strstr(m.report_payload,"\"recordId\":\"45\"") && strstr(m.report_payload,"1791865800123"));
-    puts("PASS immediate first FIFO, gated send, store-before-send, failure retention, durable removal and subsequent 60-second replay");
+    puts("PASS immediate first FIFO, gated send, store-before-send, failure retention, durable removal and subsequent 10-second replay");
     m.report_requested=false; m.runtime_op=MODEM_RUNTIME_NONE;
     m.data.record_id=UINT64_MAX; m.data.timestamp_ms=APP_CFG_TIME_MAX_MS-1U;
     m.data.location_valid=true; m.data.lon_e6=-180000000; m.data.lat_e6=-90000000;
@@ -734,7 +748,7 @@ int main(void) {
     testNetworkTime();
 #if (MODEM_COMPONENT_BACKEND == MODEM_BACKEND_ML307C)
     testLocationDiagnostics();
-    puts("workflow tests: 18 groups passed (ML307C)");
+    puts("workflow tests: 19 groups passed (ML307C)");
 #else
     puts("workflow tests: 15 groups passed (MN316)");
 #endif

@@ -18,6 +18,10 @@ void Rs485_ctor(void);
 void Sensor_ctor(void);
 /** @brief 合并DMA/EXTI通知，只投递Sensor事件；驱动解码在AO上下文执行。 */
 void Sensor_spiSink(void);
+/** @brief TIM2 采样时基到期通知，ISR 只投递采样事件。 */
+void Sensor_sampleSink(void);
+/** @brief RS485 完整段通知，只投递接收事件，解析在 AO 上下文。 */
+void Sensor_rxSink(void);
 /** @brief ISR 只投合并就绪通知；周期事件补偿通知队列满。 */
 void Node_rxSink(void);
 /** @brief 合并通信就绪通知并投递给RS485 AO；队列满时由周期事件兜底。 */

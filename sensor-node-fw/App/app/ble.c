@@ -3,6 +3,7 @@
  * Driver 不知道蓝牙事件；BLE 组件不依赖 QP、HAL 或业务采样函数。 */
 #include "ble.h"
 #include "app_power.h"
+#include "app_health.h"
 #include "app_config.h"
 #if APP_CFG_BLE_ENABLE != 0U
 #include "app_prio.h"
@@ -133,6 +134,14 @@ static QState handle(Ble * const me, QEvt const * const e) {
 }
 /** @brief 关电且UART收尾完才撤销过程节拍；连接/广播期间保持原业务推进。 */
 static QState active(Ble * const me, QEvt const * const e) {
+    static uint32_t health_progress;
+    static bool health_needed;
+    bool health_need=me->power.on || !BSP_bleUartIdle();
+    if((health_need && !health_needed) || e->sig==SYS_POWER_RESUME_SIG || e->sig==Q_ENTRY_SIG) { health_progress=BSP_uptimeMs(); }
+    health_needed=health_need;
+    if(App_Health_Request(e,3U,health_need,health_progress)) { return Q_HANDLED(); }
+    if(e->sig==BLE_PROCESS_SIG) { health_progress=BSP_uptimeMs(); }
+    if(e->sig>=Q_USER_SIG && e->sig!=SYS_POWER_PREPARE_SIG && e->sig!=SYS_POWER_RESUME_SIG) { BSP_faultCheckpoint(3U,e->sig,BSP_FAULT_STAGE_EVENT,0U); }
     /* NOTE (QP内部探测)：父状态查询、INIT及EXIT不产生电源/定时器副作用。 */
     if(e->sig<Q_USER_SIG && e->sig!=Q_ENTRY_SIG) { return handle(me,e); }
 #if APP_CFG_STOP_ENABLE != 0U

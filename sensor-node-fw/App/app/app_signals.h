@@ -54,6 +54,8 @@ enum AppSignals {
     SYS_POWER_RESUME_SIG,                  /* 唤醒/取消后恢复按需推进。 */
     SYS_POWER_WAKE_SIG,                    /* BSP记录的RTC/按键唤醒通知。 */
     SYS_POWER_RESUMED_SIG,                 /* AO已消费恢复事件，System释放单份在途标记。 */
+    SYS_HEALTH_REQUEST_SIG,              /* System健康轮次请求，不是业务活动。 */
+    SYS_HEALTH_REPLY_SIG,                /* AO健康回复，含过程推进时刻。 */
     GLOBAL_SIG_END = GLOBAL_SIG_BASE + 32,
 
     /* ---------- AO_Node 段 32..63 ---------- */

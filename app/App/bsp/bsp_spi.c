@@ -92,7 +92,9 @@ void BSP_spiDmaIRQ(void)
     uint32_t flags = DMA1->ISR;
     DMA1->IFCR = flags & (DMA_ISR_TCIF2 | DMA_ISR_HTIF2 | DMA_ISR_TEIF2 | DMA_ISR_TCIF3 |
                           DMA_ISR_HTIF3 | DMA_ISR_TEIF3);
-    if (!l_busy || l_error)
+    /* NOTE (共用 ISR)：一路已经清掉两路标志时，另一路挂起的 IRQ 不再次通知。 */
+    if (!l_busy || l_error ||
+        !(flags & (DMA_ISR_TCIF2 | DMA_ISR_TCIF3 | DMA_ISR_TEIF2 | DMA_ISR_TEIF3)))
     {
         return;
     }

@@ -7,7 +7,7 @@
 * 本层按职责拆成多个文件，本头文件是统一对外入口：
 *   bsp.h           本文件：公共类型、QP 节拍、时间基准、BSP_init()
 *   bsp_uart.h/.c   USART1：中断收发、接收环形缓冲、异步日志发送队列
-*   bsp_i2c.h/.c    I2C1：非阻塞中断传输、完成回调、总线恢复（参数存储用）
+*   bsp_i2c*.c     I2C1：可选EEPROM/扫描；当前SPI板默认关闭，禁用接口由独立文件提供
 *   bsp.c           QP 要求的钩子（QF_onStartup / QV_onIdle / 断言钩子等）
 *   bsp_power_io.*  STOP内部接口：GPIO模式/外设门控保存恢复，不改变器件业务电源状态
 *
@@ -53,6 +53,8 @@ typedef enum {
 #include "bsp_adc.h"
 #include "bsp_gpio.h"
 #include "bsp_power.h"
+#include "bsp_fault.h"
+#include "bsp_reset_sleep.h"
 
 /* 初始化 -------------------------------------------------------------------*/
 

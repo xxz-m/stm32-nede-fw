@@ -1,6 +1,6 @@
-﻿/* BSP层：STM32F103后备域与RTC计数器；LSE=32768Hz，QV，无HAL阻塞等待。
+﻿/* BSP层：STM32F103后备域与RTC计数器；LSI标称40 kHz，QV，无HAL阻塞等待。
  * RCC与RTC闹钟中断登记于.ioc；闹钟仅投递唤醒通知。
- * NOTE (用户2026-10-17确认)：晶振已焊，VBAT只有主电源；断电后需平台重新校时。 */
+ * NOTE (RTC使用LSI)：主电源断开后需要重新联网校时。 */
 #include "bsp_rtc.h"
 #include "bsp_power.h"
 #include "app_config.h"
@@ -9,9 +9,18 @@ static uint8_t l_phase;
 static bool l_setting;
 static bool l_rawSetting, l_alarm;
 void BSP_rtcInit(void) {
+    uint32_t source;
     RCC->APB1ENR |= RCC_APB1ENR_PWREN|RCC_APB1ENR_BKPEN;
     PWR->CR |= PWR_CR_DBP;
-    RCC->BDCR |= RCC_BDCR_LSEON;
+    RCC->CSR |= RCC_CSR_LSION;
+    source=RCC->BDCR&RCC_BDCR_RTCSEL;
+    if(source!=0U && source!=RCC_BDCR_RTCSEL_LSI) {
+        /* NOTE (旧固件迁移)：RTCSEL只能在复位后备域后改写，旧UTC和票随之失效。 */
+        RCC->BDCR=RCC_BDCR_BDRST;
+        RCC->BDCR=0U;
+    } else {
+        RCC->BDCR &= ~RCC_BDCR_LSEON;
+    }
     l_phase=1U; l_setting=false; l_rawSetting=false; l_alarm=false;
     RTC->CRH &= ~RTC_CRH_ALRIE;
     HAL_NVIC_SetPriority(RTC_Alarm_IRQn,5U,0U);
@@ -19,9 +28,8 @@ void BSP_rtcInit(void) {
 }
 void BSP_rtcProcess(void) {
     if(l_phase==1U) {
-        if((RCC->BDCR&RCC_BDCR_LSERDY)==0U) { return; }
-        if((RCC->BDCR&RCC_BDCR_RTCSEL)!=0U && (RCC->BDCR&RCC_BDCR_RTCSEL)!=RCC_BDCR_RTCSEL_LSE) { return; }
-        RCC->BDCR |= RCC_BDCR_RTCSEL_LSE|RCC_BDCR_RTCEN;
+        if((RCC->CSR&RCC_CSR_LSIRDY)==0U) { return; }
+        RCC->BDCR |= RCC_BDCR_RTCSEL_LSI|RCC_BDCR_RTCEN;
         RTC->CRL &= ~RTC_CRL_RSF; l_phase=2U; return;
     }
     if(l_phase==2U) {
@@ -72,7 +80,7 @@ bool BSP_rtcSetMs(uint64_t time) {
 bool BSP_rtcRelativeMs(uint64_t *out) {
     unsigned i;
     if(!out || l_phase!=3U || l_setting || l_rawSetting ||
-       (RCC->BDCR&RCC_BDCR_LSERDY)==0U) { return false; }
+       (RCC->CSR&RCC_CSR_LSIRDY)==0U) { return false; }
     for(i=0U;i<3U;++i) {
         uint32_t h=RTC->CNTH,l=RTC->CNTL,d=(RTC->DIVH<<16U)|RTC->DIVL;
         if(h==RTC->CNTH && l==RTC->CNTL && d<=APP_CFG_RTC_PRESCALER) {
@@ -83,13 +91,7 @@ bool BSP_rtcRelativeMs(uint64_t *out) {
     }
     return false;
 }
-bool BSP_rtcWakeArm(uint32_t delay) {
-    uint64_t raw; uint32_t target;
-    if(l_alarm) { return true; } /* 前一次闹钟写入尚在同步时等待下一次空闲。 */
-    if(delay<APP_CFG_STOP_MIN_MS || !BSP_rtcRelativeMs(&raw) ||
-       (RTC->CRL&RTC_CRL_RTOFF)==0U) { return false; }
-    /* 秒闹钟提前1~2秒，最后不足2秒留给运行期时基，避免迟到采样。 */
-    target=(uint32_t)(raw/1000U)+delay/1000U-1U;
+static bool armTarget(uint32_t target) {
     RTC->CRH &= ~RTC_CRH_ALRIE;
     RTC->CRL &= ~RTC_CRL_ALRF;
     EXTI->PR=EXTI_PR_PR17;
@@ -101,6 +103,23 @@ bool BSP_rtcWakeArm(uint32_t delay) {
     RTC->CRH |= RTC_CRH_ALRIE; l_alarm=true;
     return true;
 }
+bool BSP_rtcWakeArm(uint32_t delay) {
+    uint64_t raw; uint32_t target;
+    if(l_alarm) { return true; } /* 前一次闹钟写入尚在同步时等待下一次空闲。 */
+    if(delay<APP_CFG_STOP_MIN_MS || !BSP_rtcRelativeMs(&raw) ||
+       (RTC->CRL&RTC_CRL_RTOFF)==0U) { return false; }
+    /* 秒闹钟提前1~2秒，最后不足2秒留给运行期时基，避免迟到采样。 */
+    target=(uint32_t)(raw/1000U)+delay/1000U-1U;
+    return armTarget(target);
+}
+bool BSP_rtcWakeArmAt(uint64_t deadline) {
+    uint64_t raw;
+    if(l_alarm) { return true; }
+    if(!BSP_rtcRelativeMs(&raw) || raw>=deadline || deadline-raw>APP_CFG_RESET_SLEEP_MAX_MS ||
+       (RTC->CRL&RTC_CRL_RTOFF)==0U) { return false; }
+    return armTarget((uint32_t)((deadline+999U)/1000U));
+}
+
 bool BSP_rtcWakeReady(void) { return l_alarm && (RTC->CRL&RTC_CRL_RTOFF)!=0U; }
 void BSP_rtcWakeCancel(void) { RTC->CRH &= ~RTC_CRH_ALRIE; l_alarm=false; }
 /** @brief RTC闹钟仅记录唤醒原因；单次闹钟不在ISR重新装载。 */

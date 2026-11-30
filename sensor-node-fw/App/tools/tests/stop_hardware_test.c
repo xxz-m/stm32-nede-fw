@@ -76,8 +76,17 @@ static TestRtc *rtcAccess(void) { if(!fail_sync) { rtc.CRL|=RTC_CRL_RSF; } retur
 #define FLASH (&flash)
 #define MODIFY_REG(reg,clear,set) ((reg)=((reg)&~(clear))|(set))
 #include "stop_io_test.c"
+#ifdef TEST_WATCHDOG_MAINT
+static bool watchdog_on,watchdog_ok=true;static unsigned watchdog_feeds;
+bool BSP_watchdogRunning(void) { return watchdog_on; }
+bool BSP_watchdogHealthy(void) { return watchdog_ok; }
+void BSP_watchdogFeed(void) { ++watchdog_feeds; }
+void BSP_faultHealthy(void) { }
+#endif
 static unsigned irq_mask,basepri,timer_init,uart_restore,i2c_restore,notices,stops,wfis;
+#if APP_CFG_I2C_ENABLE != 0U
 static unsigned hi2c1;
+#endif
 static uint32_t hal_ms=1234U,sleep_ms=60000U,wake_kind=BSP_WAKE_RTC,configured_mockTick;
 static uint64_t raw_ms=100000U;
 static bool spi_busy,i2c_busy,adc_idle=true,uart_idle=true,links_idle=true,pressed;
@@ -87,7 +96,9 @@ static void SystemCoreClockUpdate(void) { SystemCoreClock=((RCC->CFGR&RCC_CFGR_S
 static unsigned HAL_InitTick(unsigned priority) { CHECK(priority>=3U); ++timer_init; return HAL_OK; }
 static unsigned HAL_SYSTICK_Config(uint32_t reload) { configured_mockTick=reload; return 0U; }
 static void HAL_NVIC_SetPriority(unsigned irq,unsigned p,unsigned sub) { (void)irq;(void)sub; CHECK(p>=3U); }
+#if APP_CFG_I2C_ENABLE != 0U
 static unsigned HAL_I2C_Init(unsigned *handle) { CHECK(handle==&hi2c1); ++i2c_restore; return HAL_OK; }
+#endif
 #define __get_PRIMASK() irq_mask
 #define __disable_irq() ((void)(irq_mask=1U))
 #define __enable_irq() ((void)(irq_mask=0U))
@@ -125,6 +136,17 @@ bool BSP_rtcRelativeMs(uint64_t *out) { if(!raw_ok) { return false; } *out=raw_m
 bool BSP_rtcWakeArm(uint32_t delay) { CHECK(delay>=2000U); alarm=alarm_ok; return alarm_ok; }
 bool BSP_rtcWakeReady(void) { return alarm; }
 void BSP_rtcWakeCancel(void) { alarm=false; }
+#ifdef TEST_RESET_SLEEP_PATH
+#undef BSP_resetSleepPrepare
+static bool reset_allowed;static unsigned resets;
+bool BSP_resetSleepPrepare(uint32_t deadline) {
+    CHECK(irq_mask==1U && tick_suspended && !mockTick.CTRL && (int32_t)(deadline-BSP_uptimeMs())>0);
+    return reset_allowed;
+}
+void BSP_systemReset(void) { ++resets; }
+#else
+void BSP_systemReset(void) { CHECK(false); }
+#endif
 uint32_t BSP_uptimeMs(void) { return hal_ms+BSP_powerElapsedMs(); }
 #include "../../bsp/bsp_clock.c"
 #include "../../bsp/bsp_power.c"
@@ -137,7 +159,7 @@ static void prepare(void) {
 }
 static void idle(void) { BSP_powerIdle(); CHECK(!irq_mask && !basepri); }
 int main(void) {
-    unsigned before; uint32_t time;
+    unsigned before; uint32_t time; BspPowerDiagnostic diag;
     ioTests(); BSP_powerSetSink(notice); mockTick.CTRL=7U;
     prepare(); timers=true; idle(); CHECK(!stops && wfis==1U); timers=false;
     prepare(); alarm_ok=false; idle(); CHECK(notices && !stops && (BSP_powerTakeWake()&BSP_WAKE_FALLBACK)); alarm_ok=true;
@@ -155,6 +177,8 @@ int main(void) {
     CHECK(!stops && uart_restore==before+1U && !tick_suspended && mockTick.CTRL==7U);
     CHECK(rcc.APB1ENR&RCC_APB1ENR_I2C1EN);
     CHECK(BSP_powerTakeWake()&BSP_WAKE_FALLBACK);
+    idle(); irq_mask=1U; BSP_powerDiagnostic(&diag);
+    CHECK(diag.blocked==BSP_POWER_BLOCK_I2C_WIRE && !diag.attempts && irq_mask==1U); irq_mask=0U;
     puts("PASS late physical busy cancels after console suspension and restores UART plus both ticks");
 #endif
     before=uart_restore;
@@ -168,8 +192,9 @@ int main(void) {
     CHECK(rcc.APB2ENR&RCC_APB2ENR_SPI1EN);
     puts("PASS pending interrupt skips STOP but still restores IO and clock profile before interrupt delivery");
     prepare(); alarm=true; wake_kind=BSP_WAKE_RTC; fail_pll=true; before=i2c_restore; idle();
-    CHECK(stops==3U && SystemCoreClock==8000000U && configured_mockTick==80000U && i2c_restore==before+1U);
+    CHECK(stops==3U && SystemCoreClock==8000000U && configured_mockTick==80000U && i2c_restore==before+(APP_CFG_I2C_ENABLE?1U:0U));
     CHECK((BSP_powerTakeWake()&BSP_WAKE_CLOCK)!=0U && l_disabled && timer_init==3U);
+    BSP_powerDiagnostic(&diag); CHECK(diag.blocked==BSP_POWER_BLOCK_CLOCK && diag.attempts==3U && diag.slept_ms==120000U);
     CHECK(rcc.APB2ENR&RCC_APB2ENR_SPI1EN);
     prepare(); alarm=true; idle(); CHECK(stops==3U && (BSP_powerTakeWake()&BSP_WAKE_CLOCK));
     puts("PASS bounded PLL fault selects HSI/reconfigures clocks and I2C, disables further STOP without reset");
@@ -182,5 +207,23 @@ int main(void) {
     BSP_powerWakeIsr(BSP_WAKE_BUTTON); BSP_powerWakeIsr(BSP_WAKE_RELEASE); BSP_powerWakeIsr(BSP_WAKE_RTC);
     CHECK(notices==before+1U && BSP_powerTakeWake()==(BSP_WAKE_BUTTON|BSP_WAKE_RELEASE|BSP_WAKE_RTC));
     puts("PASS IRQ wake coalescing preserves causes without bouncing-event queue flood");
-    printf("STOP hardware tests: %u groups passed\n",APP_CFG_STOP_IO_ENABLE?11U:8U); return 0;
+#ifdef TEST_WATCHDOG_MAINT
+    l_disabled=false;watchdog_on=true;sleep_ms=9000U;wake_kind=BSP_WAKE_RTC;
+    prepare();alarm=true;before=notices;time=BSP_uptimeMs();idle();
+    CHECK(notices==before && watchdog_feeds==1U && l_prepared && BSP_uptimeMs()-time==9000U);
+    idle();CHECK(alarm && notices==before);idle();CHECK(watchdog_feeds==2U && notices==before);
+    wake_kind=BSP_WAKE_RTC|BSP_WAKE_BUTTON;alarm=true;idle();
+    CHECK(notices==before+1U && watchdog_feeds==2U && !l_prepared);
+    (void)BSP_powerTakeWake();
+    prepare();alarm=true;wake_kind=BSP_WAKE_RTC;watchdog_ok=false;before=notices;idle();
+    CHECK(notices==before+1U && watchdog_feeds==2U);
+    watchdog_ok=true;prepare();alarm=true;fail_pll=true;idle();CHECK(watchdog_feeds==2U && l_disabled);fail_pll=false;
+    puts("PASS watchdog maintenance: repeated segments keep original permit/deadline without AO fanout; button and clock/unhealthy veto return to normal wake");
+#endif
+#ifdef TEST_RESET_SLEEP_PATH
+    l_disabled=false;reset_allowed=true;prepare();alarm=true;spi_busy=true;before=stops;idle();CHECK(!resets && stops==before);spi_busy=false;
+    prepare();alarm=true;BSP_powerIdle();CHECK(resets==1U && stops==before && irq_mask && tick_suspended);
+    puts("PASS planned reset runs only after votes, physical idle, UART drain, tick pause and GPIO suspension; busy SPI cannot reset");
+#endif
+    printf("STOP hardware tests: %u groups passed\n",APP_CFG_STOP_IO_ENABLE?(APP_CFG_I2C_ENABLE?11U:12U):8U); return 0;
 }

@@ -45,16 +45,40 @@
 #ifndef APP_CFG_SCL3300_ENABLE
 #define APP_CFG_SCL3300_ENABLE (!APP_CFG_IAP_ENABLE) /* 独立版默认验证SCL3300，显式IAP沿用ADXL355。 */
 #endif
+/* SCL3300 配置使用独立版末两页，产品 IAP 的末页属于镜像元数据。 */
+#if APP_CFG_IAP_ENABLE && APP_CFG_SCL3300_ENABLE
+#error SCL3300_config_requires_standalone_flash_layout
+#endif
 #define APP_CFG_SCL3300_ACTIVE (APP_CFG_ACCEL_ENABLE && APP_CFG_SCL3300_ENABLE)
+#define APP_CFG_SCL3300_PROTOCOL (APP_CFG_SCL3300_ACTIVE) /* 1=RS485 协议帧；0=ASCII 验证。 */
+#define APP_CFG_SCL3300_BAUD 115200U /* 手册默认波特率；上电由 BSP 切到该值。 */
+#define APP_CFG_SCL3300_BAUD_CODE 3U /* 临时测试：3=460800；量产按手册改回 1=115200。 */
+#define APP_CFG_SCL3300_MAX_HZ 2000U /* 临时测试放开到协议上限；量产建议回 400。 */
+#define APP_CFG_SCL3300_STOP_WINDOW_PERIOD_US 100000U /* 上次接收窗口起算，满周期后等当前帧发完。 */
+#define APP_CFG_SCL3300_STOP_WINDOW_US 10000U /* 高波特率下给停止帧和主机换向留余量。 */
+#define APP_CFG_SCL3300_STOP_SLOW_BAUD 115200U /* 较慢波特率使用较长窗口，便于 USB 主机确认空闲。 */
+#define APP_CFG_SCL3300_STOP_SLOW_PERIOD_US 200000U
+#define APP_CFG_SCL3300_STOP_SLOW_WINDOW_US 20000U
+#define APP_CFG_SCL3300_TX_SLOTS 24U /* 高速窗口最多 20 个单组帧，慢速窗口按线速最多 16 个。 */
+#define APP_CFG_SCL3300_TX_FRAME_SIZE 241U /* 数据帧头 5 字节、13 组 × 18 字节及 CRC 2 字节。 */
 #define APP_CFG_SCL3300_MODE 1U /* ±1.2g，40Hz低通；适合静态转动及重力读数检查。 */
-#define APP_CFG_SCL3300_SAMPLE_MS 500U /* 每500ms发起一份完整的串口验证样本。 */
-#define APP_CFG_SCL3300_LINE_SIZE 128U
+#define APP_CFG_SCL3300_SAMPLE_HZ 200U /* 采样时基频率；TIM2 周期 = 1/该值。 */
+#define APP_CFG_SCL3300_PRINT_MS 500U /* ASCII 打印间隔，与采样率解耦。 */
+#define APP_CFG_SCL3300_LINE_SIZE 160U
 #define APP_CFG_SCL3300_WAKE_WAIT_MS 1U
-#define APP_CFG_SCL3300_FRAME_GAP_US 1000U /* 留足手册规定的CS高电平最小10us间隔。 */
+#define APP_CFG_SCL3300_FRAME_GAP_US 12U /* 手册要求 CS 高 ≥10 µs，留 2 µs 余量。 */
+#if APP_CFG_SCL3300_SAMPLE_HZ < 16 || APP_CFG_SCL3300_SAMPLE_HZ > 2000
+#error Invalid_scl3300_sample_rate
+#endif
 #define APP_CFG_SCL3300_RESET_WAIT_MS 3U
 #define APP_CFG_SCL3300_XFER_TIMEOUT_MS 30U
+#define APP_CFG_SCL3300_TAKE_SPIN_US 24U /* BSP 尾部收取上限，覆盖 2.25 MHz 下约 15 µs 的一帧。 */
 #define APP_CFG_SCL3300_JOB_TIMEOUT_MS 1500U
 #define APP_CFG_SCL3300_RECOVERY_DELAY_MS 1000U
+/* 写模式后到读状态的稳定等待；模式 3/4 的滤波器建立最慢，手册标称 100 ms。 */
+#define APP_CFG_SCL3300_SETTLE_MODE1_MS 25U
+#define APP_CFG_SCL3300_SETTLE_MODE2_MS 15U
+#define APP_CFG_SCL3300_SETTLE_MODE34_MS 100U
 #define APP_CFG_SCL3300_ANG_DIV 16384L
 #define APP_CFG_SCL3300_ANG_CDEG_NUM 9000L
 #define APP_CFG_SCL3300_TEMP_DIV 1890L

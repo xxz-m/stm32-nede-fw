@@ -55,7 +55,7 @@ typedef void (*BspI2cSink)(void);
 
 /* 初始化 -------------------------------------------------------------------*/
 
-/*! 初始化 I2C1 主机：使能事件/错误中断、清理卡死的总线。
+/*! 初始化 I2C1 主机：宏1启用IRQ/恢复；默认宏0释放I2C/IRQ/时钟、PB6/PB7模拟。
 * @note 必须在 MX_I2C1_Init()（main.c 已调用）与 QF_init() 之后调用；
 *       当前由 BSP_init() 负责调用。
 * @return BSP_OK / BSP_ERR_IO（外设未初始化）
@@ -86,7 +86,7 @@ bsp_status_t BSP_i2cMemWriteIt(uint8_t devAddr8, uint8_t memAddr,
 bsp_status_t BSP_i2cMemReadIt(uint8_t devAddr8, uint8_t memAddr,
                               uint8_t *buf, uint16_t len);
 
-/*! 是否有中断传输正在进行。
+/*! 是否有中断传输正在进行；APP_CFG_I2C_ENABLE=0时恒false，事务/恢复接口返回BSP_ERR_IO。
 * @note 这是调用方判断「上一拍的动作完成没有」的唯一依据；返回 false 之后
 *       还要看 BSP_i2cLastStatus() 才知道是成功还是失败。
 */

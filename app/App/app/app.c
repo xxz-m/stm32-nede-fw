@@ -19,7 +19,7 @@ Q_DEFINE_THIS_MODULE("app")
 /* 每个AO独立使用队列存储，统一在此装配；static保证整个运行期地址有效。 */
 static QEvt const *l_nodeQueue[APP_CFG_AO_QUEUE_SIZE];
 static QEvt const *l_heartbeatQueue[APP_CFG_AO_QUEUE_SIZE];
-#if !APP_CFG_DEVICE_PROTOCOL
+#if !APP_CFG_DEVICE_PROTOCOL && !APP_CFG_SCL3300_PROTOCOL
 static QEvt const *l_rs485Queue[APP_CFG_AO_QUEUE_SIZE];
 #endif
 #if APP_CFG_ACCEL_ENABLE
@@ -41,7 +41,7 @@ void App_start(void)
     /* 1. 先建立实例、状态机和时间事件，避免初始转换引用尚未构造的其他AO。 */
     Node_ctor();
     Heartbeat_ctor();
-#if !APP_CFG_DEVICE_PROTOCOL
+#if !APP_CFG_DEVICE_PROTOCOL && !APP_CFG_SCL3300_PROTOCOL
     Rs485_ctor();
 #endif
 #if APP_CFG_ACCEL_ENABLE
@@ -63,7 +63,7 @@ void App_start(void)
                   (void *)0, 0U, (QEvt *)0);
 #endif
 
-#if !APP_CFG_DEVICE_PROTOCOL
+#if !APP_CFG_DEVICE_PROTOCOL && !APP_CFG_SCL3300_PROTOCOL
     QACTIVE_START(AO_Rs485, APP_RS485_PRIO,
                   l_rs485Queue, Q_DIM(l_rs485Queue),
                   (void *)0, 0U, (QEvt *)0);
@@ -71,13 +71,19 @@ void App_start(void)
 
     /* 3. 所有队列就绪后接入通知；ISR只投递事件，由拥有者AO处理业务。 */
     BSP_uartRxSetSink(Node_rxSink);
-#if APP_CFG_DEVICE_PROTOCOL
+#if APP_CFG_SCL3300_PROTOCOL
+    /* SCL3300 协议模式下 USART2 归 Sensor 独占：它收发协议帧。 */
+    BSP_rs485SetSink(Sensor_rxSink);
+#elif APP_CFG_DEVICE_PROTOCOL
     BSP_rs485SetSink(Sensor_spiSink);
 #else
     BSP_rs485SetSink(Rs485_readySink);
 #endif
 #if APP_CFG_ACCEL_ENABLE
     BSP_spiSetSink(Sensor_spiSink);
+#endif
+#if APP_CFG_SCL3300_ACTIVE
+    BSP_sampleTimerSetSink(Sensor_sampleSink);
 #endif
 
     /* 4. 最后开放UART接收，防止中断通知未构造/未启动的AO。 */

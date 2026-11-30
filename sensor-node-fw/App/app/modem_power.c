@@ -1,4 +1,4 @@
-﻿/* App层：4G有限联网、10秒窗口及临时在线租期；STM32F103 / QV。 */
+﻿/* App层：4G有限联网、历史清空后的10秒窗口及临时在线租期；STM32F103 / QV。 */
 #include "modem_power.h"
 #include "app_config.h"
 #include <string.h>
@@ -15,18 +15,22 @@ void App_ModemPower_Tick(ModemPower *p,uint32_t tick) {
     p->now+=(uint32_t)(tick-p->last_tick); p->last_tick=tick;
     if(p->state==MODEM_POWER_OFF || p->state==MODEM_POWER_DRAIN) { return; }
     until=p->hold_until?p->hold_until:p->normal_until;
-    if((until && p->now>=until) ||
+    if((!p->work_pending && until && p->now>=until) ||
+       (p->work_pending && p->published && p->now>=p->progress_until) ||
        ((!p->published || p->recovering) && p->now>=p->budget)) { App_ModemPower_Drain(p); }
 }
+void App_ModemPower_Work(ModemPower *p,bool pending) { p->work_pending=pending; }
 bool App_ModemPower_Wake(ModemPower *p) {
     if(p->state!=MODEM_POWER_OFF) { return false; }
     p->state=MODEM_POWER_STARTING; p->published=false; p->recovering=false;
-    p->normal_until=p->hold_until=0U; p->budget=p->now+APP_CFG_MODEM_ROUND_BUDGET_MS;
+    p->normal_until=p->hold_until=p->progress_until=0U;
+    p->budget=p->now+APP_CFG_MODEM_ROUND_BUDGET_MS;
     return true;
 }
 void App_ModemPower_Published(ModemPower *p) {
-    if(p->state==MODEM_POWER_OFF || p->state==MODEM_POWER_DRAIN || p->published) { return; }
+    if(p->state==MODEM_POWER_OFF || p->state==MODEM_POWER_DRAIN) { return; }
     p->published=true; p->normal_until=p->now+APP_CFG_MODEM_ONLINE_MS;
+    p->progress_until=p->now+APP_CFG_HISTORY_PROGRESS_TIMEOUT_MS;
     p->state=MODEM_POWER_ONLINE;
 }
 void App_ModemPower_Link(ModemPower *p,bool ready) {
@@ -50,5 +54,6 @@ uint16_t App_ModemPower_Remaining(void *context) {
     return (uint16_t)((p->hold_until-p->now+59999U)/60000U);
 }
 void App_ModemPower_Off(ModemPower *p) {
-    p->state=MODEM_POWER_OFF; p->hold_until=p->normal_until=0U; p->recovering=false; p->published=false;
+    p->state=MODEM_POWER_OFF; p->hold_until=p->normal_until=p->progress_until=0U;
+    p->recovering=false; p->published=false; p->work_pending=false;
 }

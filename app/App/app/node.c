@@ -135,9 +135,13 @@ static void Node_process(Node *me)
     }
     if (BSP_uptimeMs() - me->since >= APP_CFG_BOOT_TIMEOUT_MS)
     {
+#if !APP_CFG_SCL3300_PROTOCOL
         static const QEvt resumeComm = {(QSignal)RS485_RESUME_SIG, 0U, 0U};
+#endif
         static const QEvt resumeHeart = {(QSignal)HEARTBEAT_RESUME_SIG, 0U, 0U};
+#if !APP_CFG_SCL3300_PROTOCOL
         QACTIVE_POST(AO_Rs485, &resumeComm, (void *)0);
+#endif
         QACTIVE_POST(AO_Heartbeat, &resumeHeart, (void *)0);
 #if APP_CFG_ACCEL_ENABLE
         static const QEvt resumeSensor = {(QSignal)SENSOR_RESUME_SIG, 0U, 0U};

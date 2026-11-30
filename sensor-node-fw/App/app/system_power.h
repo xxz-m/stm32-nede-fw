@@ -5,6 +5,8 @@
 typedef struct {
     uint32_t epoch, votes, deadline, debug_until, started;
     uint32_t resume_pending, resume_posted;
+    uint32_t last_diag_ms;
+    uint8_t last_busy;
     bool preparing, permitted, fault;
 } SystemPower;
 /** @brief 构造、处理电源事件；返回true表示事件已消费。 */

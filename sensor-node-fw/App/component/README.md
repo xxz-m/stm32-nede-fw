@@ -2,7 +2,7 @@
 title: 可移植通信组件规范
 status: 进行中
 owner: 待填
-updated: 2026-10-29
+updated: 2026-11-01
 ---
 # 可移植通信组件规范
 
@@ -707,3 +707,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw\App\tools\smo
 `BLE_Component_TakeSentReport()`报告data帧交付UART队列，非手机ACK。Modem `RequestReport()`先刷新CSQ再冻结JSON到独立缓冲，重试不重组；`TakeReportResult()`单次取成功/失败终态，成功打印同一JSON，MN316依据发布命令OK，不代表平台业务ACK。首次连接完成不再自动发布初始化数据，由App新采样后请求。组件仍只依赖标准C和Port，不包含QP/HAL。新增配置`APP_CFG_BLE_ADVERT_WINDOW_MS/RETRY_MS/ATTEMPTS`分别为120000/1000/3，后两项映射为组件配置宏。
 
 验证：`powershell -NoProfile -ExecutionPolicy Bypass -File sensor-node-fw/App/tools/workflow_test.ps1`，以及电池、按键回归；硬件步骤见[[05-任务说明#PB15 按键触发一次上报]]。
+
+2026-11-01（#177）：Modem新增RequestDiagnostic/TakeDiagnosticResult，诊断与历史共用既有properties/report发布槽，但冻结/终态带独立类型。不能将诊断成功交给历史ACK或发布进展期限。只扩大冻结发布缓冲到768字节，其余384字节测量/应答缓冲不变；Port/HAL/QP依赖边界不变。验证：workflow_test.ps1 -Backend ML307C -Fault。

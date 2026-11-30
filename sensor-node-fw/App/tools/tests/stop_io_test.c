@@ -115,6 +115,12 @@ static void ioTests(void) {
     BSP_spiDevices[0]=(BspSpiEntry){GPIOB,1U<<6U,0U,true};
     CHECK(BSP_powerIoSuspend() && ioMode(GPIOB,6U)==15U); BSP_powerIoResume();
     puts("PASS registered alternate CS overrides analog mask; unknown outputs and pull inputs remain unchanged");
+#if APP_CFG_I2C_ENABLE == 0U
+    ioSetup(); rcc.APB1ENR &= ~RCC_APB1ENR_I2C1EN; i2c1.CR1=0U; i2c1.SR2=I2C_SR2_BUSY;
+    CHECK(BSP_powerIoSuspend()); BSP_powerIoResume();
+    CHECK(!(rcc.APB1ENR&RCC_APB1ENR_I2C1EN) && !i2c1.CR1);
+    puts("PASS disabled I2C with stale BUSY allows STOP and stays disabled after profile restore");
+#endif
 #endif
     ioSetup();
 }
